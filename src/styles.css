@@ -8,6 +8,8 @@
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
+@import "leaflet/dist/leaflet.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -30,6 +32,9 @@
  */
 
 @theme inline {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  --color-warning: var(--warning);
+  --color-glass: var(--glass);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -73,75 +78,43 @@
 }
 
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.129 0.042 264.695);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.129 0.042 264.695);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.129 0.042 264.695);
-  --primary: oklch(0.208 0.042 265.755);
-  --primary-foreground: oklch(0.984 0.003 247.858);
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: oklch(0.208 0.042 265.755);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.554 0.046 257.417);
-  --accent: oklch(0.968 0.007 247.896);
-  --accent-foreground: oklch(0.208 0.042 265.755);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
-  --ring: oklch(0.704 0.04 256.788);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.984 0.003 247.858);
-  --sidebar-foreground: oklch(0.129 0.042 264.695);
-  --sidebar-primary: oklch(0.208 0.042 265.755);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.968 0.007 247.896);
-  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --sidebar-ring: oklch(0.704 0.04 256.788);
-}
-
-.dark {
+  --radius: 0.75rem;
   color-scheme: dark;
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.208 0.042 265.755);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --popover: oklch(0.208 0.042 265.755);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
-  --secondary: oklch(0.279 0.041 260.031);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
-  --accent-foreground: oklch(0.984 0.003 247.858);
+  --background: oklch(0.171 0.004 197);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.203 0.005 197);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.203 0.005 197);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.92 0.16 122);
+  --primary-foreground: oklch(0.171 0.004 197);
+  --secondary: oklch(0.25 0.006 197);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.25 0.006 197);
+  --muted-foreground: oklch(0.655 0.011 220);
+  --accent: oklch(1 0 0 / 7%);
+  --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.551 0.027 264.364);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.208 0.042 265.755);
-  --sidebar-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.279 0.041 260.031);
-  --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.551 0.027 264.364);
+  --destructive-foreground: oklch(0.985 0 0);
+  --warning: oklch(0.78 0.15 70);
+  --border: oklch(1 0 0 / 8%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.92 0.16 122);
+  --glass: oklch(0.171 0.004 197 / 85%);
+  --shadow-float: 0 18px 40px -18px oklch(0 0 0 / 70%);
+  --chart-1: oklch(0.92 0.16 122);
+  --chart-2: oklch(0.78 0.15 70);
+  --chart-3: oklch(0.655 0.011 220);
+  --chart-4: oklch(0.985 0 0);
+  --chart-5: oklch(0.5 0.01 220);
+  --sidebar: oklch(0.14 0.004 197);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.92 0.16 122);
+  --sidebar-primary-foreground: oklch(0.171 0.004 197);
+  --sidebar-accent: oklch(1 0 0 / 7%);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.92 0.16 122);
 }
 
 @layer base {
@@ -153,4 +126,92 @@
     background-color: var(--color-background);
     color: var(--color-foreground);
   }
+}
+
+@utility glass {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-float);
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Map (Leaflet builds these elements itself, so they are styled here). */
+.leaflet-container {
+  background: var(--background);
+  font-family: inherit;
+}
+.leaflet-container .leaflet-control-attribution {
+  background: var(--glass);
+  color: var(--muted-foreground);
+  font-size: 10px;
+  & a {
+    color: var(--muted-foreground);
+  }
+}
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-bottom-left {
+  display: none;
+}
+.sr-cluster {
+  display: grid;
+  place-items: center;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted-foreground) 45%, var(--background));
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-float);
+  cursor: pointer;
+  transition: transform 0.2s;
+  &:hover {
+    transform: scale(1.08);
+  }
+}
+.sr-marker {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  background: var(--card);
+  color: var(--foreground);
+  border: 3px solid color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+  box-shadow: var(--shadow-float);
+  cursor: pointer;
+  transition:
+    transform 0.2s,
+    background 0.2s;
+  &:hover {
+    transform: scale(1.1);
+  }
+}
+.sr-marker-done {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.sr-marker-selected {
+  background: var(--foreground);
+  color: var(--background);
+  transform: scale(1.12);
+}
+.sr-roof {
+  stroke: var(--muted-foreground);
+  stroke-width: 1;
+  fill: var(--muted-foreground);
+  fill-opacity: 0.25;
+  cursor: pointer;
+}
+.sr-roof-selected {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+  fill: var(--primary);
+  fill-opacity: 0.4;
 }

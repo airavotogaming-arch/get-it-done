@@ -1,23 +1,34 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { lazy, Suspense } from "react";
+import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+// The dashboard uses a browser-only map, so it loads after the page opens.
+const Dashboard = lazy(() => import("@/components/sunroof/Dashboard"));
+
+const title = "SunRoof Thane — Rooftop Solar Potential Estimator";
+const description =
+  "Pick a roof in Thane, Maharashtra and see its solar potential, yearly savings, payback period and CO₂ avoided. English and Marathi.";
+
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title },
+      { name: "description", content: description },
+      { property: "og:title", content: title },
+      { property: "og:description", content: description },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
 function Index() {
+  const loading = <div className="min-h-screen bg-background" />;
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <ClientOnly fallback={loading}>
+      <Suspense fallback={loading}>
+        <Dashboard />
+      </Suspense>
+    </ClientOnly>
   );
 }

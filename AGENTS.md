@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- All estimate maths and its assumptions live in `src/lib/solar.ts` (one config object); UI never hardcodes them. Why: one place to verify official values, covered by `solar.test.ts`.
+- Every visible label goes through `src/lib/i18n.ts` in both languages. Why: the language switch must cover the whole UI.
+- The dashboard (`src/components/sunroof/`) is loaded lazily behind `ClientOnly` from the index route. Why: Leaflet/MapLibre need the browser and break server rendering.
+- Base map is Leaflet with an OpenFreeMap style via `@maplibre/maplibre-gl-leaflet`; do not use CARTO tiles. Why: CARTO basemaps now require an API key.
