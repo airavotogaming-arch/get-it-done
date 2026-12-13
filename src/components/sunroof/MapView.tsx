@@ -1,18 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  APILoadingStatus,
-  AdvancedMarker,
-  ColorScheme,
-  Map as GoogleMap,
-  Polygon,
-  useApiLoadingStatus,
-  useMap,
-} from "@vis.gl/react-google-maps";
-import { Building2 } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { useEffect, useRef } from "react";
+import L from "leaflet";
+import { MarkerClusterGroup } from "leaflet.markercluster";
+import "leaflet/dist/leaflet.css";
+import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { footprintPolygon, type Building } from "@/lib/solar";
 
-export const THANE_CENTER: google.maps.LatLngLiteral = { lat: 19.212, lng: 72.971 };
+export const THANE_CENTER = { lat: 19.212, lng: 72.971 };
 
 export interface MapBounds {
   south: number;
@@ -42,194 +35,141 @@ interface Props {
   onReady: (controller: MapController) => void;
 }
 
-function MapBridge({ onReady }: { onReady: (controller: MapController) => void }) {
-  const map = useMap();
-  const readyRef = useRef(onReady);
-  readyRef.current = onReady;
-
-  useEffect(() => {
-    if (!map) return;
-    readyRef.current({
-      flyTo: (lat, lng, zoom) => {
-        map.panTo({ lat, lng });
-        if (zoom !== undefined) {
-          map.setZoom(zoom);
-        }
-      },
-      zoomIn: () => {
-        const z = map.getZoom();
-        if (typeof z === "number") map.setZoom(z + 1);
-      },
-      zoomOut: () => {
-        const z = map.getZoom();
-        if (typeof z === "number") map.setZoom(z - 1);
-      },
-      getBounds: () => {
-        const b = map.getBounds();
-        if (!b) return null;
-        const ne = b.getNorthEast();
-        const sw = b.getSouthWest();
-        return {
-          south: sw.lat(),
-          west: sw.lng(),
-          north: ne.lat(),
-          east: ne.lng(),
-        };
-      },
-    });
-  }, [map]);
-
-  return null;
-}
+const iconSvg = (color: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/></svg>`;
 
 export default function MapView({
   buildings,
   analyzed,
   selectedId,
-  mapType,
-  missingKeyLabel,
-  loadErrorLabel,
-  refererErrorLabel,
-  hasApiKey,
   onSelect,
   onMapClick,
   onReady,
 }: Props) {
-  const status = useApiLoadingStatus();
-  const [authError, setAuthError] = useState<"auth" | "referer" | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const markerGroupRef = useRef<MarkerClusterGroup | null>(null);
+  const polygonRef = useRef<L.Polygon | null>(null);
+  const callbacksRef = useRef({ onSelect, onMapClick, onReady });
+  callbacksRef.current = { onSelect, onMapClick, onReady };
 
   useEffect(() => {
-    const win = window as unknown as { gm_authFailure?: (() => void) | undefined };
-    const prevAuthFailure = win.gm_authFailure;
-    const origError = console.error;
+    if (!containerRef.current) return;
+    const map = L.map(containerRef.current, {
+      center: THANE_CENTER,
+      zoom: 14,
+      maxZoom: 20,
+      zoomControl: false,
+      attributionControl: false,
+      scrollWheelZoom: true,
+    });
+    mapRef.current = map;
 
-    win.gm_authFailure = () => {
-      setAuthError((cur) => cur ?? "auth");
-      prevAuthFailure?.();
-    };
-    console.error = (...args: unknown[]) => {
-      origError.apply(console, args);
-      const msg = args.map((a) => String(a)).join(" ");
-      if (msg.includes("RefererNotAllowedMapError")) {
-        setAuthError("referer");
-      }
-    };
+    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+      subdomains: "abcd",
+      maxZoom: 20,
+    }).addTo(map);
+    L.control.attribution({ position: "bottomright", prefix: false }).addTo(map);
+    map.on("click", (event: L.LeafletMouseEvent) => {
+      callbacksRef.current.onMapClick?.(event.latlng.lat, event.latlng.lng);
+    });
 
+    const markerGroup = new MarkerClusterGroup({
+      maxClusterRadius: 48,
+      showCoverageOnHover: false,
+      spiderfyOnMaxZoom: true,
+      iconCreateFunction: (cluster) =>
+        L.divIcon({
+          className: "sr-cluster-icon",
+          html: `<span>${cluster.getChildCount()}</span>`,
+          iconSize: [42, 42],
+          iconAnchor: [21, 21],
+        }),
+    });
+    // MarkerCluster v2's FeatureGroup declaration differs from @types/leaflet's Layer;
+    // at runtime it is a normal Leaflet layer and can be attached directly.
+    map.addLayer(markerGroup as unknown as L.Layer);
+    markerGroupRef.current = markerGroup;
+
+    callbacksRef.current.onReady({
+      flyTo: (lat, lng, zoom) => map.flyTo([lat, lng], zoom ?? map.getZoom(), { duration: 0.8 }),
+      zoomIn: () => map.zoomIn(),
+      zoomOut: () => map.zoomOut(),
+      getBounds: () => {
+        const bounds = map.getBounds();
+        return {
+          south: bounds.getSouth(),
+          west: bounds.getWest(),
+          north: bounds.getNorth(),
+          east: bounds.getEast(),
+        };
+      },
+    });
+
+    const resizeObserver = new ResizeObserver(() => map.invalidateSize());
+    resizeObserver.observe(containerRef.current);
     return () => {
-      win.gm_authFailure = prevAuthFailure;
-      console.error = origError;
+      resizeObserver.disconnect();
+      markerGroup.clearLayers();
+      map.remove();
+      mapRef.current = null;
+      markerGroupRef.current = null;
+      polygonRef.current = null;
     };
   }, []);
 
-  const polygonItems = useMemo(
-    () =>
-      buildings.map((b) => ({
-        building: b,
-        paths: footprintPolygon(b).map(([lat, lng]) => ({ lat, lng })),
-      })),
-    [buildings],
-  );
+  useEffect(() => {
+    const map = mapRef.current;
+    const group = markerGroupRef.current;
+    if (!map || !group) return;
+    group.clearLayers();
 
-  if (!hasApiKey) {
-    return (
-      <div className="grid h-full w-full place-items-center bg-background p-6 text-center">
-        <p className="glass max-w-md rounded-2xl px-4 py-3 text-sm text-warning">
-          {missingKeyLabel}
-        </p>
-      </div>
-    );
-  }
+    for (const building of buildings) {
+      const selected = building.id === selectedId;
+      const done = analyzed.has(building.id);
+      if (!(selected || done || !building.isLiveOsm)) continue;
+      const size = selected ? 48 : 36;
+      const icon = L.divIcon({
+        className: "sr-marker-host",
+        html: `<span class="sr-marker${done ? " sr-marker-done" : ""}${selected ? " sr-marker-selected" : ""}" style="--progress:${done ? Math.max(0, Math.min(100, building.suitability)) * 3.6 : 0}deg">${iconSvg(selected ? "#141414" : "#f2f2f2")}</span>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2],
+      });
+      const marker = L.marker([building.lat, building.lng], { icon, title: building.name });
+      marker.on("click", () => callbacksRef.current.onSelect(building.id));
+      if (selected) {
+        marker.bindTooltip(`${building.footprint.toFixed(1)} m² roof`, {
+          permanent: true,
+          direction: "bottom",
+          offset: [0, 18],
+          className: "sr-roof-tooltip",
+        });
+      }
+      group.addLayer(marker);
+    }
 
-  if (
-    authError !== null ||
-    status === APILoadingStatus.AUTH_FAILURE ||
-    status === APILoadingStatus.FAILED
-  ) {
-    const originPattern = typeof window !== "undefined" ? `${window.location.origin}/*` : "";
-    return (
-      <div className="grid h-full w-full place-items-center bg-background p-6 text-center">
-        <div className="glass max-w-md rounded-2xl px-5 py-4 text-sm text-destructive">
-          <p>{authError === "referer" ? refererErrorLabel : loadErrorLabel}</p>
-          {authError === "referer" && originPattern && (
-            <code className="mt-2 block select-all break-all rounded-lg bg-background/80 px-3 py-1.5 text-xs text-foreground">
-              {originPattern}
-            </code>
-          )}
-        </div>
-      </div>
-    );
-  }
+    polygonRef.current?.remove();
+    polygonRef.current = null;
+    const selected = buildings.find((building) => building.id === selectedId);
+    const outline = selected ? footprintPolygon(selected) : [];
+    if (selected && outline.length >= 3) {
+      const polygon = L.polygon(outline, {
+        color: "#d4f56a",
+        weight: 2,
+        opacity: 1,
+        fillColor: "#d4f56a",
+        fillOpacity: 0.15,
+        interactive: true,
+      });
+      polygon.on("click", () => callbacksRef.current.onSelect(selected.id));
+      polygon.addTo(map);
+      polygonRef.current = polygon;
+      map.flyToBounds(polygon.getBounds(), { padding: [44, 44], duration: 0.9, maxZoom: 19 });
+    }
+  }, [buildings, analyzed, selectedId]);
 
   return (
-    <div className="h-full w-full">
-      <GoogleMap
-        mapId="DEMO_MAP_ID"
-        defaultCenter={THANE_CENTER}
-        defaultZoom={14}
-        maxZoom={21}
-        mapTypeId={mapType}
-        colorScheme={ColorScheme.DARK}
-        backgroundColor="#0d1112"
-        gestureHandling="greedy"
-        disableDefaultUI={true}
-        internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
-        style={{ width: "100%", height: "100%" }}
-        onClick={(ev) => {
-          if (ev.detail.latLng) {
-            onMapClick?.(ev.detail.latLng.lat, ev.detail.latLng.lng);
-          }
-        }}
-      >
-        <MapBridge onReady={onReady} />
-
-        {polygonItems.map(({ building: b, paths }) => {
-          const sel = b.id === selectedId;
-          const done = analyzed.has(b.id);
-          return (
-            <Polygon
-              key={`poly-${b.id}`}
-              paths={paths}
-              clickable={true}
-              zIndex={sel ? 20 : done ? 10 : 5}
-              strokeColor={sel ? "#bef264" : done ? "#a3e635" : "#94a3b8"}
-              strokeOpacity={sel ? 0.98 : done ? 0.85 : 0.75}
-              strokeWeight={sel ? 2.5 : 1.5}
-              fillColor={sel ? "#bef264" : done ? "#a3e635" : "#94a3b8"}
-              fillOpacity={sel ? 0.42 : done ? 0.28 : 0.22}
-              onClick={(ev) => {
-                ev.stop();
-                onSelect(b.id);
-              }}
-            />
-          );
-        })}
-
-        {buildings.map((b) => {
-          const sel = b.id === selectedId;
-          const done = analyzed.has(b.id);
-          if (!(sel || done || !b.isLiveOsm)) return null;
-          return (
-            <AdvancedMarker
-              key={`marker-${b.id}`}
-              position={{ lat: b.lat, lng: b.lng }}
-              title={b.name}
-              zIndex={sel ? 1000 : done ? 200 : 100}
-              onClick={() => onSelect(b.id)}
-            >
-              <div
-                className={cn("sr-marker", done && "sr-marker-done", sel && "sr-marker-selected")}
-              >
-                <Building2 className="size-4" />
-              </div>
-              {sel && (
-                <div className="mt-1 whitespace-nowrap rounded-full border border-primary/40 bg-background/90 px-2 py-0.5 text-[10px] font-semibold text-primary shadow-lg">
-                  {b.footprint.toFixed(1)} m² roof
-                </div>
-              )}
-            </AdvancedMarker>
-          );
-        })}
-      </GoogleMap>
-    </div>
+    <div ref={containerRef} className="sr-leaflet-map h-full w-full" aria-label="Building map" />
   );
 }
