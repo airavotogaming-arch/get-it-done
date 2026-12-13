@@ -422,6 +422,45 @@ export interface Inputs {
   subsidy: boolean;
   bill: number;
   netMetering?: boolean;
+  orientation?: "south" | "east-west" | "north";
+  roofTilt?: number;
+}
+
+export const ORIENTATION_FACTORS = {
+  south: 1,
+  "east-west": 0.9,
+  north: 0.75,
+} as const;
+
+export function orientationFactorFor(orientation: Inputs["orientation"] = "south"): number {
+  return ORIENTATION_FACTORS[orientation ?? "south"];
+}
+
+export function tiltFactorFor(tilt = 20): number {
+  if (!Number.isFinite(tilt)) return 1;
+  return clamp(1 - Math.abs(tilt - 20) * 0.006, 0.82, 1);
+}
+
+export function buildingConfidence(b: Building): "High" | "Medium" | "Low" {
+  if (b.polygon && b.polygon.length >= 4 && b.levels) return "High";
+  if (b.polygon && b.polygon.length >= 3) return "Medium";
+  return "Low";
+}
+
+export function estimatedHeightFor(b: Building): number {
+  return (b.levels ?? 3) * 3.1;
+}
+
+export function roofTypeFor(b: Building): "Flat" | "Pitched" {
+  return b.type === "commercial" || b.type === "society" ? "Flat" : "Flat";
+}
+
+export function emiFor(principal: number, annualRatePct: number, months: number): number {
+  const p = Math.max(0, principal);
+  const n = Math.max(1, Math.floor(months));
+  const monthlyRate = Math.max(0, annualRatePct) / 1200;
+  if (monthlyRate === 0) return p / n;
+  return (p * monthlyRate * Math.pow(1 + monthlyRate, n)) / (Math.pow(1 + monthlyRate, n) - 1);
 }
 
 export function tariffFor(type: BuildingType, cfg: SolarConfig): number {
@@ -454,6 +493,8 @@ export function defaultInputs(b: Building, cfg: SolarConfig): Inputs {
     subsidy: b.type !== "commercial",
     bill: b.bill,
     netMetering: cfg.netMeteringDefault,
+    orientation: "south",
+    roofTilt: 20,
   };
 }
 
@@ -492,8 +533,10 @@ export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
   const requestedPanels = inp.panels ?? maxPanels;
   const panels = clamp(Math.floor(requestedPanels), 0, maxPanels);
   const systemKw = (panels * panelWatt) / 1000;
-  const orientationFactor = 1;
-  const annualKwh = systemKw * cfg.peakSunHours * 365 * cfg.performanceRatio * orientationFactor;
+  const orientationFactor = orientationFactorFor(inp.orientation);
+  const tiltFactor = tiltFactorFor(inp.roofTilt);
+  const annualKwh =
+    systemKw * cfg.peakSunHours * 365 * cfg.performanceRatio * orientationFactor * tiltFactor;
   const tariff = tariffFor(b.type, cfg);
   const annualConsumptionKwh = tariff > 0 ? (Math.max(0, inp.bill) * 12) / tariff : 0;
   const netMetering = inp.netMetering ?? cfg.netMeteringDefault;
@@ -569,10 +612,25 @@ export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
     oversized: annualKwh > annualConsumptionKwh && annualConsumptionKwh > 0,
     notSuitable: totalRoofArea < 10 || maxPanels === 0,
     orientationFactor,
+    tiltFactor,
+    confidence: buildingConfidence(b),
+    estimatedHeightM: estimatedHeightFor(b),
+    roofType: roofTypeFor(b),
   };
 }
 
 export type Result = ReturnType<typeof calc>;
+
+export function panelLayoutFor(panelCount: number): {
+  columns: number;
+  rows: number;
+  cells: number;
+} {
+  const cells = Math.max(0, Math.floor(panelCount));
+  const columns = Math.max(1, Math.ceil(Math.sqrt(cells || 1)));
+  const rows = Math.max(1, Math.ceil(cells / columns));
+  return { columns, rows, cells };
+}
 
 /** Real OpenStreetMap roof outline when available; rectangle fallback for minimal fixtures. */
 export function footprintPolygon(b: Building): [number, number][] {

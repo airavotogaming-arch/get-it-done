@@ -7,9 +7,20 @@ import { Switch } from "@/components/ui/switch";
 import { PageShell } from "@/components/sunroof/PageShell";
 import { CountUp, Ring } from "@/components/sunroof/bits";
 import { MonthlyBars, SavingsArea } from "@/components/sunroof/charts";
+import {
+  BuildingDetailsCard,
+  BuildingPhotoDialog,
+  EmiCalculator,
+  InstallerQuoteForm,
+  PanelLayoutPreview,
+} from "@/components/sunroof/Part2Tools";
 import { fmt } from "@/lib/i18n";
 import { BUILDINGS, calc, defaultInputs } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
+
+const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
+const FALLBACK_IMAGE =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='450'%3E%3Crect width='100%25' height='100%25' fill='%23151b1d'/%3E%3Ctext x='50%25' y='50%25' fill='%23bef264' text-anchor='middle' font-size='28'%3EImage unavailable%3C/text%3E%3C/svg%3E";
 
 export const Route = createFileRoute("/buildings/$id")({
   head: ({ params }) => {
@@ -151,6 +162,52 @@ function BuildingDetailPage() {
         </div>
       </div>
 
+      <div className="mb-6 grid gap-4 lg:grid-cols-2">
+        <div className="flex flex-wrap items-start gap-2">
+          <BuildingPhotoDialog
+            building={building}
+            result={res}
+            title={t.photos}
+            details={t.photoDetails}
+            close={t.footer}
+            previous={t.previous}
+            next={t.next}
+            fallback={FALLBACK_IMAGE}
+            photo={`https://maps.googleapis.com/maps/api/streetview?size=900x500&location=${building.lat},${building.lng}&key=${GOOGLE_MAPS_API_KEY}`}
+            roof={`https://maps.googleapis.com/maps/api/staticmap?center=${building.lat},${building.lng}&zoom=20&size=900x500&maptype=satellite&key=${GOOGLE_MAPS_API_KEY}`}
+          />
+          <span className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
+            {t.sourceNote}
+          </span>
+        </div>
+        <BuildingDetailsCard
+          building={building}
+          result={res}
+          labels={{
+            details: t.details,
+            floors: t.floors,
+            height: t.height,
+            roof: t.roofType,
+            confidence: t.confidence,
+            shading: t.shading,
+            dataQuality: t.dataQuality,
+            osm: "OSM ID",
+          }}
+        />
+      </div>
+      <div className="mb-6 grid gap-4 lg:grid-cols-2">
+        <PanelLayoutPreview count={res.panels} label={t.panelLayout} />
+        <EmiCalculator
+          principal={res.netCost}
+          savings={res.annualSavings / 12}
+          title={t.emiTitle}
+          rateLabel={t.interestRate}
+          monthsLabel={t.loanMonths}
+          emiLabel={t.monthlyEmi}
+          compareLabel={t.monthlySavings}
+        />
+      </div>
+
       {/* Primary KPI strip */}
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
@@ -248,6 +305,36 @@ function BuildingDetailPage() {
                 onValueChange={([v]) =>
                   patchInputs(building.id, { roofPct: v ?? inp.roofPct, panels: null })
                 }
+              />
+            </div>
+
+            <label className="text-sm">
+              <span className="mb-2 block text-muted-foreground">{t.orientation}</span>
+              <select
+                value={inp.orientation ?? "south"}
+                onChange={(e) =>
+                  patchInputs(building.id, {
+                    orientation: e.target.value as "south" | "east-west" | "north",
+                  })
+                }
+                className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+              >
+                <option value="south">{t.south}</option>
+                <option value="east-west">{t.eastWest}</option>
+                <option value="north">{t.north}</option>
+              </select>
+            </label>
+            <div>
+              <div className="mb-2 flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">{t.tilt}</span>
+                <span className="font-bold tabular-nums">{inp.roofTilt ?? 20}°</span>
+              </div>
+              <Slider
+                min={0}
+                max={45}
+                step={1}
+                value={[inp.roofTilt ?? 20]}
+                onValueChange={([v]) => patchInputs(building.id, { roofTilt: v ?? 20 })}
               />
             </div>
 
@@ -361,6 +448,18 @@ function BuildingDetailPage() {
           </table>
         </div>
       </section>
+      <div className="mt-6 max-w-2xl">
+        <InstallerQuoteForm
+          building={building}
+          title={t.installerQuotes}
+          nameLabel={t.yourName}
+          phoneLabel={t.phone}
+          emailLabel={t.email}
+          messageLabel={t.message}
+          submitLabel={t.submit}
+          successLabel={t.quoteSuccess}
+        />
+      </div>
     </PageShell>
   );
 }

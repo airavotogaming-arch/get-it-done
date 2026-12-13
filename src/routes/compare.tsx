@@ -24,10 +24,9 @@ export const Route = createFileRoute("/compare")({
 
 function ComparePage() {
   const { t, lang, cfg, buildings, inputsFor, selectedId } = useSolar();
-  const [slotIds, setSlotIds] = useState<[string, string, string]>(() => [
+  const [slotIds, setSlotIds] = useState<[string, string]>(() => [
     buildings[0]?.id ?? "",
     buildings[1]?.id ?? "",
-    buildings[6]?.id ?? buildings[2]?.id ?? "",
   ]);
   const [sortKey, setSortKey] = useState<"systemKw" | "yearlyKwh" | "annualSavings" | "payback">(
     "yearlyKwh",
@@ -52,15 +51,15 @@ function ComparePage() {
     return rows;
   }, [buildings, inputsFor, cfg, sortKey]);
 
-  const setSlot = (index: 0 | 1 | 2, id: string) => {
+  const setSlot = (index: 0 | 1, id: string) => {
     setSlotIds((prev) => {
-      const next: [string, string, string] = [...prev] as [string, string, string];
+      const next: [string, string] = [...prev] as [string, string];
       next[index] = id;
       return next;
     });
   };
 
-  const slotLabels = [t.compareSlotA, t.compareSlotB, t.compareSlotC] as const;
+  const slotLabels = [t.compareSlotA, t.compareSlotB] as const;
 
   return (
     <PageShell
@@ -75,8 +74,8 @@ function ComparePage() {
         </Button>
       }
     >
-      {/* Side-by-side 3-slot selector */}
-      <div className="mb-8 grid gap-4 lg:grid-cols-3">
+      {/* Side-by-side two-building selector */}
+      <div className="mb-8 grid gap-4 lg:grid-cols-2">
         {slotEntries.map(({ b, res }, idx) => (
           <section key={`${idx}-${b.id}`} className="rounded-xl border border-border bg-card p-5">
             <div className="mb-4 flex items-center justify-between gap-2">
@@ -94,7 +93,7 @@ function ComparePage() {
             <select
               value={b.id}
               aria-label={slotLabels[idx]}
-              onChange={(e) => setSlot(idx as 0 | 1 | 2, e.target.value)}
+              onChange={(e) => setSlot(idx as 0 | 1, e.target.value)}
               className="mb-4 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm font-semibold text-foreground outline-none focus:ring-2 focus:ring-ring"
             >
               {buildings.map((opt) => (

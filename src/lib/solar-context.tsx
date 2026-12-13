@@ -224,6 +224,71 @@ export function SolarProvider({ children }: { children: ReactNode }) {
       const sumMwh =
         targetBuildings.reduce((s, b) => s + calc(b, inputsFor(b), cfg).yearlyKwh, 0) / 1000;
 
+      if (targetBuildings.length === 1) {
+        const b = targetBuildings[0];
+        if (!b) return;
+        const r = calc(b, inputsFor(b), cfg);
+        doc.setFillColor(13, 17, 18);
+        doc.rect(0, 0, 210, 297, "F");
+        doc.setTextColor(190, 242, 100);
+        doc.setFontSize(18);
+        doc.text("SunRoof Thane — Rooftop Solar Report", 14, 18);
+        doc.setTextColor(235, 240, 238);
+        doc.setFontSize(13);
+        doc.text(b.name, 14, 28);
+        doc.setFontSize(9);
+        doc.text(
+          `${b.address} · ${b.osmId ? `OSM #${b.osmId}` : "OpenStreetMap roof geometry"}`,
+          14,
+          35,
+        );
+        const key = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
+        const imageUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${b.lat},${b.lng}&zoom=19&size=900x300&maptype=satellite&key=${key}`;
+        try {
+          const response = await fetch(imageUrl);
+          if (response.ok) {
+            const blob = await response.blob();
+            const data = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result));
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            doc.addImage(data, "JPEG", 14, 42, 182, 61);
+          }
+        } catch {
+          doc.setDrawColor(90, 100, 100);
+          doc.rect(14, 42, 182, 61);
+          doc.text("Roof image unavailable — see live map for the outline.", 20, 74);
+        }
+        doc.setTextColor(235, 240, 238);
+        doc.setFontSize(10);
+        const rows = [
+          `Roof area: ${fmt(r.totalRoofArea, 1)} m²  ·  Usable: ${fmt(r.usableArea, 1)} m²`,
+          `System: ${fmt(r.systemKw, 1)} kW  ·  Panels: ${r.panels} × ${r.panelWatt} W`,
+          `Yearly generation: ${fmt(r.yearlyKwh)} kWh  ·  Annual savings: Rs ${fmt(r.annualSavings)}`,
+          `Net cost: Rs ${fmt(r.netCost)}  ·  Subsidy: Rs ${fmt(r.subsidy)}  ·  Payback: ${fmt(r.payback, 1)} years`,
+          `Orientation: ${inputsFor(b).orientation ?? "south"}  ·  Tilt: ${inputsFor(b).roofTilt ?? 20}°  ·  Confidence: ${r.confidence}`,
+        ];
+        rows.forEach((text, index) => doc.text(text, 14, 116 + index * 9));
+        doc.setFontSize(9);
+        doc.setTextColor(170, 185, 180);
+        doc.text(
+          `Assumptions: ${cfg.peakSunHours} peak-sun-hours/day, PR ${cfg.performanceRatio}, ${cfg.gridFactor} kg CO2/kWh.`,
+          14,
+          171,
+        );
+        doc.text("Thane reference comparison: 5,600 kWh/year average roof.", 14, 179);
+        doc.text(
+          "Estimates only, site survey required. Verify subsidy, tariff, roof structure, and permissions before installation.",
+          14,
+          190,
+          { maxWidth: 180 },
+        );
+        doc.save(`sunroof-thane-${b.id}-report.pdf`);
+        return;
+      }
+
       line("SunRoof Thane - Rooftop Solar Report", 18, 10);
       line(
         `Selected total: ${fmt(sumMwh, 1)} MWh/year (${targetBuildings.length} properties)`,

@@ -40,9 +40,18 @@ import MapView, { type MapController } from "./MapView";
 import { SidebarNav } from "./SidebarNav";
 import { CountUp, Glass, Ring } from "./bits";
 import { MonthlyBars, SavingsArea } from "./charts";
+import {
+  BuildingDetailsCard,
+  BuildingPhotoDialog,
+  EmiCalculator,
+  InstallerQuoteForm,
+  PanelLayoutPreview,
+} from "./Part2Tools";
 
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
 const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
+const FALLBACK_IMAGE =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='450'%3E%3Crect width='100%25' height='100%25' fill='%23151b1d'/%3E%3Ctext x='50%25' y='50%25' fill='%23bef264' text-anchor='middle' font-size='28'%3EImage unavailable%3C/text%3E%3C/svg%3E";
 
 export default function Dashboard() {
   return (
@@ -135,6 +144,8 @@ function DashboardContent() {
       if (found.length > 0) {
         addBuildings(found);
       }
+    } catch {
+      setMapNotice("OpenStreetMap search is temporarily unavailable. Try again shortly.");
     } finally {
       setSearchingOsm(false);
     }
@@ -155,6 +166,8 @@ function DashboardContent() {
       } else {
         setMapNotice(t.osmNoBuildingAtPoint);
       }
+    } catch {
+      setMapNotice("Building data could not be loaded. Check your connection and try again.");
     } finally {
       setLoadingArea(false);
     }
@@ -171,6 +184,8 @@ function DashboardContent() {
         } else {
           setMapNotice(t.osmNoBuildingAtPoint);
         }
+      } catch {
+        setMapNotice("Building lookup failed. Please try another point.");
       } finally {
         setLoadingArea(false);
       }
@@ -640,6 +655,36 @@ function DashboardContent() {
                 </div>
               </Glass>
 
+              <div className="flex flex-wrap gap-2">
+                <BuildingPhotoDialog
+                  building={selected}
+                  result={res}
+                  title={t.photos}
+                  details={t.photoDetails}
+                  close={t.footer}
+                  previous={t.previous}
+                  next={t.next}
+                  fallback={FALLBACK_IMAGE}
+                  photo={`https://maps.googleapis.com/maps/api/streetview?size=900x500&location=${selected.lat},${selected.lng}&key=${GOOGLE_MAPS_API_KEY}`}
+                  roof={`https://maps.googleapis.com/maps/api/staticmap?center=${selected.lat},${selected.lng}&zoom=20&size=900x500&maptype=satellite&key=${GOOGLE_MAPS_API_KEY}`}
+                />
+              </div>
+              <BuildingDetailsCard
+                building={selected}
+                result={res}
+                labels={{
+                  details: t.details,
+                  floors: t.floors,
+                  height: t.height,
+                  roof: t.roofType,
+                  confidence: t.confidence,
+                  shading: t.shading,
+                  dataQuality: t.dataQuality,
+                  osm: "OSM ID",
+                }}
+              />
+              <PanelLayoutPreview count={res.panels} label={t.panelLayout} />
+
               <Glass>
                 <CardTitle icon={SlidersHorizontal} title={t.controls} />
                 <div className="mt-4 flex flex-col gap-5">
@@ -690,6 +735,35 @@ function DashboardContent() {
                       }
                     />
                   </Control>
+                  <Control
+                    label={t.orientation}
+                    value={
+                      t[inp.orientation === "east-west" ? "eastWest" : (inp.orientation ?? "south")]
+                    }
+                  >
+                    <select
+                      value={inp.orientation ?? "south"}
+                      onChange={(e) =>
+                        patchInputs(selected.id, {
+                          orientation: e.target.value as "south" | "east-west" | "north",
+                        })
+                      }
+                      className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                    >
+                      <option value="south">{t.south}</option>
+                      <option value="east-west">{t.eastWest}</option>
+                      <option value="north">{t.north}</option>
+                    </select>
+                  </Control>
+                  <Control label={t.tilt} value={`${inp.roofTilt ?? 20}°`}>
+                    <Slider
+                      min={0}
+                      max={45}
+                      step={1}
+                      value={[inp.roofTilt ?? 20]}
+                      onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
+                    />
+                  </Control>
                   <label className="flex items-center justify-between gap-3 text-sm">
                     <span>
                       {t.subsidy}
@@ -733,7 +807,7 @@ function DashboardContent() {
                   </li>
                   <li>
                     {t.assumptionSun}: {cfg.peakSunHours} hours/day × {cfg.performanceRatio}{" "}
-                    performance ratio
+                    performance ratio × {res.orientationFactor} orientation × {res.tiltFactor} tilt
                   </li>
                   <li>
                     {t.assumptionTariff}: ₹{res.tariff}/kWh; {t.assumptionDegradation}:{" "}
@@ -745,12 +819,31 @@ function DashboardContent() {
                   </li>
                 </ul>
               </details>
+              <EmiCalculator
+                principal={res.netCost}
+                savings={res.annualSavings / 12}
+                title={t.emiTitle}
+                rateLabel={t.interestRate}
+                monthsLabel={t.loanMonths}
+                emiLabel={t.monthlyEmi}
+                compareLabel={t.monthlySavings}
+              />
+              <InstallerQuoteForm
+                building={selected}
+                title={t.installerQuotes}
+                nameLabel={t.yourName}
+                phoneLabel={t.phone}
+                emailLabel={t.email}
+                messageLabel={t.message}
+                submitLabel={t.submit}
+                successLabel={t.quoteSuccess}
+              />
             </div>
           )}
         </div>
 
         <p className="text-center text-[11px] text-muted-foreground lg:self-center lg:rounded-full lg:bg-background/70 lg:px-3 lg:py-1 lg:backdrop-blur">
-          {t.osmClickHint} · {t.footer}
+          {t.osmClickHint} · {t.footer} · {t.sourceNote}
         </p>
       </div>
     </div>

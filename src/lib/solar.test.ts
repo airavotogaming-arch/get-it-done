@@ -4,10 +4,14 @@ import {
   DEFAULT_CONFIG,
   calc,
   defaultInputs,
+  emiFor,
+  panelLayoutFor,
   polygonAreaM2,
   subsidyFor,
+  buildingConfidence,
   type Building,
 } from "./solar";
+import { validateInstallerLead } from "./leads";
 
 const building = (type: Building["type"], footprint = 164): Building => ({
   id: `test-${type}`,
@@ -97,5 +101,43 @@ describe("solar estimate formulas", () => {
       expect(b.lng).toBeGreaterThan(72.93);
       expect(b.lng).toBeLessThan(73.02);
     }
+  });
+
+  it("adjusts generation for orientation and roof tilt", () => {
+    const b = building("residential");
+    const base = calc(b, { ...defaultInputs(b, DEFAULT_CONFIG), panels: 10 }, DEFAULT_CONFIG);
+    const north = calc(
+      b,
+      { ...defaultInputs(b, DEFAULT_CONFIG), panels: 10, orientation: "north", roofTilt: 20 },
+      DEFAULT_CONFIG,
+    );
+    const steep = calc(
+      b,
+      { ...defaultInputs(b, DEFAULT_CONFIG), panels: 10, orientation: "south", roofTilt: 45 },
+      DEFAULT_CONFIG,
+    );
+    expect(north.yearlyKwh).toBeCloseTo(base.yearlyKwh * 0.75, 5);
+    expect(steep.yearlyKwh).toBeLessThan(base.yearlyKwh);
+  });
+
+  it("calculates EMI and a usable panel grid", () => {
+    expect(emiFor(100000, 0, 10)).toBe(10000);
+    expect(emiFor(100000, 12, 12)).toBeGreaterThan(8000);
+    expect(panelLayoutFor(41)).toEqual({ columns: 7, rows: 6, cells: 41 });
+  });
+
+  it("reports data confidence and validates installer leads", () => {
+    const b = building("residential");
+    expect(buildingConfidence(b)).toBe("Low");
+    expect(validateInstallerLead({ name: "A", phone: "123", email: "bad" }).success).toBe(false);
+    expect(
+      validateInstallerLead({
+        name: "Aarav",
+        phone: "+91 9876543210",
+        email: "a@example.com",
+        buildingId: "b1",
+        buildingName: "Roof",
+      }).success,
+    ).toBe(true);
   });
 });

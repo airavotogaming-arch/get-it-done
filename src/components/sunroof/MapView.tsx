@@ -221,6 +221,11 @@ export default function MapView({
               >
                 <Building2 className="size-4" />
               </div>
+              {sel && (
+                <div className="mt-1 whitespace-nowrap rounded-full border border-primary/40 bg-background/90 px-2 py-0.5 text-[10px] font-semibold text-primary shadow-lg">
+                  {b.footprint.toFixed(1)} m² roof
+                </div>
+              )}
             </AdvancedMarker>
           );
         })}
