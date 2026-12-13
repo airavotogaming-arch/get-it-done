@@ -140,37 +140,6 @@
   }
 }
 
-/* Custom building marker styles used inside Google Maps AdvancedMarker. */
-.sr-marker {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 9999px;
-  background: var(--card);
-  color: var(--foreground);
-  border: 3px solid color-mix(in oklab, var(--muted-foreground) 70%, transparent);
-  box-shadow: var(--shadow-float);
-  cursor: pointer;
-  transition:
-    transform 0.2s,
-    background 0.2s;
-  &:hover {
-    transform: scale(1.1);
-  }
-}
-.sr-marker-done {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-.sr-marker-selected {
-  background: var(--foreground);
-  color: var(--background);
-  border-color: var(--primary);
-  transform: scale(1.12);
-}
-
-
 :root {
   --bg: #0b0b0b;
   --panel: #141414;

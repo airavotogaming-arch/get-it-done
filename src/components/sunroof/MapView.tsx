@@ -1,9 +1,15 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import { MarkerClusterGroup } from "leaflet.markercluster";
+import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
+import { setWorkerUrl } from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { footprintPolygon, type Building } from "@/lib/solar";
+
+setWorkerUrl(workerUrl);
 
 export const THANE_CENTER = { lat: 19.212, lng: 72.971 };
 
@@ -65,12 +71,14 @@ export default function MapView({
     });
     mapRef.current = map;
 
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
-      subdomains: "abcd",
-      maxZoom: 20,
-    }).addTo(map);
     L.control.attribution({ position: "bottomright", prefix: false }).addTo(map);
+    maplibreGL({
+      style: "https://tiles.openfreemap.org/styles/dark",
+      attributionControl: false,
+    }).addTo(map);
+    map.attributionControl?.addAttribution(
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://openmaptiles.org/">OpenMapTiles</a> · <a href="https://openfreemap.org/">OpenFreeMap</a>',
+    );
     map.on("click", (event: L.LeafletMouseEvent) => {
       callbacksRef.current.onMapClick?.(event.latlng.lat, event.latlng.lng);
     });
