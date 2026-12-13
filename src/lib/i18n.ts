@@ -198,6 +198,21 @@ const en = {
   advisorSubtitle: "Ask about this building's calculated solar estimate.",
   advisorWelcome:
     "I can explain the estimate, answer solar questions, and suggest practical next steps based on this building's data.",
+  advisorMarketHeading: "Panel and setup price guide",
+  advisorListingSnapshot:
+    "Observed official listing: {price} for one 550Wp panel (tax-inclusive); checked {date}.",
+  advisorPanelOnlyBudget: "Indicative panel-only amount at this listing price",
+  advisorFullSystemEstimate: "App's full-system planning estimate (before subsidy)",
+  advisorWaareeStore: "Open WAAREE listing",
+  advisorNearbySellers: "Nearby sellers on Maps",
+  advisorSearchCurrentOffers: "Ask AI to search current offers",
+  advisorSearchCurrentOffersQuestion:
+    "Search current panel offers near this building and compare prices.",
+  advisorOpenManufacturerListing: "Open the official WAAREE product listing",
+  advisorPanelImageAlt: "WAAREE 550Wp solar panel product photo",
+  advisorMarketDisclaimer:
+    "This is a dated single-panel listing snapshot, not a live guaranteed quote. The panel-only scenario excludes inverter, mounting, wiring, freight, and installation; the app's full-system figure is a planning estimate, not a seller quote. Live-search results come from public web listings. Price, stock, pack size, seller terms, and Thane delivery can change; confirm the exact model and your pincode at checkout.",
+  advisorSources: "Sources",
   advisorPrompts: [
     "Explain this estimate in plain language",
     "What should I verify before installation?",
@@ -207,7 +222,7 @@ const en = {
   advisorSend: "Send question",
   advisorThinking: "Thinking…",
   advisorPrivacy:
-    "Your question and estimate data are sent to Groq to generate a reply. Avoid sharing personal or account details.",
+    "Your question and estimate are sent to Groq; current-price searches also search public web pages. Avoid sharing personal or account details.",
   advisorNotConfigured:
     "The advisor is not configured yet. Add GROQ_API_KEY to the server environment and restart or redeploy.",
   advisorRateLimited: "Too many questions in a short time. Please wait a minute and try again.",
@@ -417,6 +432,20 @@ const mr: typeof en = {
   advisorSubtitle: "या इमारतीच्या सौर अंदाजाबद्दल विचारा.",
   advisorWelcome:
     "या इमारतीच्या माहितीवरून मी अंदाज समजावू शकतो, सौर ऊर्जेबद्दल प्रश्नांची उत्तरे देऊ शकतो आणि पुढील व्यावहारिक पावले सुचवू शकतो.",
+  advisorMarketHeading: "पॅनेल आणि सेटअप किंमत मार्गदर्शक",
+  advisorListingSnapshot:
+    "अधिकृत दुकानातील नोंद: एका 550Wp पॅनेलसाठी {price} (करांसह); तपासलेली तारीख {date}.",
+  advisorPanelOnlyBudget: "या नोंदीनुसार फक्त पॅनेलचा अंदाजे खर्च",
+  advisorFullSystemEstimate: "अॅपचा संपूर्ण सेटअपचा अंदाज (अनुदानापूर्वी)",
+  advisorWaareeStore: "WAAREE ची नोंद पहा",
+  advisorNearbySellers: "नकाशावर जवळचे विक्रेते",
+  advisorSearchCurrentOffers: "सध्याच्या ऑफरसाठी AI ला शोधायला सांगा",
+  advisorSearchCurrentOffersQuestion: "या इमारतीजवळील सध्याच्या पॅनेल ऑफर्स शोधून किमतींची तुलना करा.",
+  advisorOpenManufacturerListing: "WAAREE चे अधिकृत उत्पादन पान उघडा",
+  advisorPanelImageAlt: "WAAREE 550Wp सौर पॅनेलचे उत्पादन छायाचित्र",
+  advisorMarketDisclaimer:
+    "ही एका पॅनेलची दिनांकित किंमत-नोंद आहे; ती हमीची थेट कोटेशन नाही. पॅनेलचा खर्च इन्व्हर्टर, माउंटिंग, वायरिंग, वाहतूक आणि बसवण्याचा खर्च धरत नाही; अॅपचा संपूर्ण सेटअपचा आकडा हा विक्रेत्याचे कोटेशन नसून नियोजनाचा अंदाज आहे. थेट शोधातील निकाल सार्वजनिक वेब पानांवरून येतात. किंमत, साठा, पॅकचा आकार, विक्रेत्याच्या अटी आणि ठाण्यातील डिलिव्हरी बदलू शकतात; चेकआउटवेळी अचूक मॉडेल आणि पिनकोड तपासा.",
+  advisorSources: "स्रोत",
   advisorPrompts: [
     "हा अंदाज सोप्या भाषेत समजावून सांगा",
     "बसवण्यापूर्वी काय तपासावे?",
@@ -426,7 +455,7 @@ const mr: typeof en = {
   advisorSend: "प्रश्न पाठवा",
   advisorThinking: "विचार करत आहे…",
   advisorPrivacy:
-    "उत्तरासाठी तुमचा प्रश्न आणि अंदाजाची माहिती Groq कडे पाठवली जाते. वैयक्तिक किंवा खात्याची माहिती देऊ नका.",
+    "उत्तरासाठी तुमचा प्रश्न आणि अंदाज Groq कडे पाठवला जातो; सध्याच्या किमतीच्या शोधात सार्वजनिक वेब पानेही शोधली जातात. वैयक्तिक किंवा खात्याची माहिती देऊ नका.",
   advisorNotConfigured:
     "सल्लागार अजून कॉन्फिगर केलेला नाही. सर्व्हरच्या environment मध्ये GROQ_API_KEY जोडा आणि पुन्हा सुरू करा किंवा deploy करा.",
   advisorRateLimited: "थोड्या वेळात खूप प्रश्न आले. एक मिनिट थांबून पुन्हा प्रयत्न करा.",
