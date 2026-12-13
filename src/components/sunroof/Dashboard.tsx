@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import type L from "leaflet";
+import { APIProvider } from "@vis.gl/react-google-maps";
 import {
   ArrowUpRight,
   BarChart3,
@@ -11,8 +11,10 @@ import {
   EyeOff,
   FileDown,
   Globe,
+  Layers,
   Leaf,
   Loader2,
+  MapPin,
   Maximize,
   Minus,
   PiggyBank,
@@ -28,19 +30,34 @@ import {
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { useGooglePlacesSearch, type GooglePlaceMatch } from "@/hooks/use-google-places";
 import { cn } from "@/lib/utils";
 import { fmt } from "@/lib/i18n";
 import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
 import { calc, type Building, type BuildingType } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
-import MapView from "./MapView";
+import MapView, { type MapController } from "./MapView";
 import { SidebarNav } from "./SidebarNav";
 import { CountUp, Glass, Ring } from "./bits";
 import { MonthlyBars, SavingsArea } from "./charts";
 
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
+const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? "";
 
 export default function Dashboard() {
+  return (
+    <APIProvider
+      apiKey={GOOGLE_MAPS_API_KEY}
+      libraries={["marker", "places"]}
+      region="IN"
+      language="en"
+    >
+      <DashboardContent />
+    </APIProvider>
+  );
+}
+
+function DashboardContent() {
   const {
     lang,
     setLang,
@@ -63,13 +80,16 @@ export default function Dashboard() {
   } = useSolar();
 
   const [view, setView] = useState<"dashboard" | "map">("dashboard");
+  const [mapType, setMapType] = useState<"hybrid" | "roadmap">("roadmap");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [osmResults, setOsmResults] = useState<Building[]>([]);
   const [searchingOsm, setSearchingOsm] = useState(false);
   const [loadingArea, setLoadingArea] = useState(false);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
-  const map = useRef<L.Map | null>(null);
+  const map = useRef<MapController | null>(null);
+
+  const googlePlaces = useGooglePlacesSearch(query, Boolean(GOOGLE_MAPS_API_KEY) && searchOpen);
 
   const visible = useMemo(() => buildings.filter((b) => types.has(b.type)), [buildings, types]);
   const selected = buildings.find((b) => b.id === selectedId) ?? null;
@@ -81,6 +101,10 @@ export default function Dashboard() {
 
   const vsAvg = res ? Math.round((res.yearlyKwh / avgKwh - 1) * 100) : 0;
 
+  const handleMapReady = useCallback((controller: MapController) => {
+    map.current = controller;
+  }, []);
+
   const focusBuilding = useCallback(
     (b: Building) => {
       addBuildings([b]);
@@ -88,7 +112,7 @@ export default function Dashboard() {
       setSelectedId(b.id);
       setView("dashboard");
       setMapNotice(null);
-      map.current?.flyTo([b.lat, b.lng], 18, { duration: 1.1 });
+      map.current?.flyTo(b.lat, b.lng, 18);
     },
     [addBuildings, setSelectedId, setTypes],
   );
@@ -124,14 +148,8 @@ export default function Dashboard() {
     setMapNotice(null);
     try {
       const bounds = m.getBounds();
-      const found = await fetchOsmBuildingsInBounds({
-        data: {
-          south: bounds.getSouth(),
-          west: bounds.getWest(),
-          north: bounds.getNorth(),
-          east: bounds.getEast(),
-        },
-      });
+      if (!bounds) return;
+      const found = await fetchOsmBuildingsInBounds({ data: bounds });
       if (found.length > 0) {
         addBuildings(found);
         setTypes(new Set(TYPES));
@@ -160,6 +178,26 @@ export default function Dashboard() {
     },
     [focusBuilding, t.osmNoBuildingAtPoint],
   );
+
+  const handleGooglePlaceSelect = async (match: GooglePlaceMatch) => {
+    setQuery("");
+    setSearchOpen(false);
+    setLoadingArea(true);
+    setMapNotice(null);
+    try {
+      const place = await googlePlaces.selectPlace(match.suggestion);
+      if (!place) return;
+      map.current?.flyTo(place.lat, place.lng, 18);
+      const found = await lookupOsmBuildingAtPoint({ data: { lat: place.lat, lng: place.lng } });
+      if (found) {
+        focusBuilding(found);
+      } else {
+        setMapNotice(t.osmNoBuildingAtPoint);
+      }
+    } finally {
+      setLoadingArea(false);
+    }
+  };
 
   const analyze = () => {
     const target = selected ?? visible.find((b) => !analyzed.has(b.id)) ?? visible[0];
@@ -194,9 +232,14 @@ export default function Dashboard() {
           buildings={visible}
           analyzed={analyzed}
           selectedId={selectedId}
+          mapType={mapType}
+          hasApiKey={Boolean(GOOGLE_MAPS_API_KEY)}
+          missingKeyLabel={t.mapMissingKey}
+          loadErrorLabel={t.mapLoadError}
+          refererErrorLabel={t.mapRefererError}
           onSelect={select}
           onMapClick={(lat, lng) => void handleMapClick(lat, lng)}
-          onReady={(m) => (map.current = m)}
+          onReady={handleMapReady}
         />
         <div className="absolute bottom-6 right-3 z-[1100] flex flex-col items-end gap-2 lg:bottom-4 lg:right-4">
           <button
@@ -214,6 +257,19 @@ export default function Dashboard() {
             )}
             <span className="hidden sm:inline">
               {loadingArea ? t.osmLoadingArea : t.osmLoadArea}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMapType((m) => (m === "hybrid" ? "roadmap" : "hybrid"))}
+            title={mapType === "hybrid" ? t.mapRoad : t.mapSatellite}
+            aria-label={mapType === "hybrid" ? t.mapRoad : t.mapSatellite}
+            className="glass flex h-11 items-center gap-2 rounded-xl px-3 text-xs font-semibold transition-colors hover:text-primary"
+          >
+            <Layers className="size-4 text-primary" />
+            <span className="hidden sm:inline">
+              {mapType === "hybrid" ? t.mapRoad : t.mapSatellite}
             </span>
           </button>
 
@@ -283,6 +339,26 @@ export default function Dashboard() {
                   </button>
                 )}
 
+                {googlePlaces.matches.length > 0 && (
+                  <div className="mb-1 border-b border-border/60 pb-1">
+                    <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {t.googlePlacesSection}
+                    </div>
+                    {googlePlaces.matches.map((m) => (
+                      <button
+                        key={m.placeId}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void handleGooglePlaceSelect(m)}
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
+                      >
+                        <MapPin className="size-4 shrink-0 text-primary" />
+                        <span className="min-w-0 flex-1 truncate">{m.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {osmResults.length > 0 &&
                   osmResults.map((b) => (
                     <button
@@ -303,9 +379,11 @@ export default function Dashboard() {
                     </button>
                   ))}
 
-                {matches.length === 0 && osmResults.length === 0 && (
-                  <p className="p-3 text-sm text-muted-foreground">{t.noResults}</p>
-                )}
+                {matches.length === 0 &&
+                  osmResults.length === 0 &&
+                  googlePlaces.matches.length === 0 && (
+                    <p className="p-3 text-sm text-muted-foreground">{t.noResults}</p>
+                  )}
                 {matches.map((b) => (
                   <button
                     key={b.id}

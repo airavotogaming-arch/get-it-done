@@ -153,6 +153,13 @@ const en = {
   osmClickHint: "Click any building on the map or search Thane landmarks",
   osmNoBuildingAtPoint: "No mapped building footprint found at that spot",
   osmSourceTag: "OpenStreetMap roof geometry",
+  mapSatellite: "Satellite",
+  mapRoad: "Map",
+  mapMissingKey: "Google Maps API key is not configured.",
+  mapLoadError: "Unable to load Google Maps. Check your API key or allowed referrers.",
+  mapRefererError:
+    "This site URL is not authorized on your Google Maps API key. Add this HTTP referrer in Google Cloud Console:",
+  googlePlacesSection: "Google Maps places",
   months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
 };
 
@@ -304,6 +311,13 @@ const mr: typeof en = {
   osmClickHint: "नकाशावरील कोणत्याही इमारतीवर क्लिक करा किंवा ठाण्यातील ठिकाण शोधा",
   osmNoBuildingAtPoint: "या ठिकाणी नोंदवलेली इमारत आढळली नाही",
   osmSourceTag: "OpenStreetMap छत रचना",
+  mapSatellite: "उपग्रह",
+  mapRoad: "नकाशा",
+  mapMissingKey: "Google Maps API की कॉन्फिगर केलेली नाही.",
+  mapLoadError: "Google Maps लोड करता आले नाही. तुमची API की किंवा डोमेन परवानग्या तपासा.",
+  mapRefererError:
+    "ही साइट URL तुमच्या Google Maps API की वर अधिकृत नाही. Google Cloud Console मध्ये हा HTTP referrer जोडा:",
+  googlePlacesSection: "Google Maps ठिकाणे",
   months: ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"],
 };
 
