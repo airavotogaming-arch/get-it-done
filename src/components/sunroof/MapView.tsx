@@ -99,7 +99,7 @@ export default function MapView({
   const [authError, setAuthError] = useState<"auth" | "referer" | null>(null);
 
   useEffect(() => {
-    const win = window as unknown as { gm_authFailure?: () => void };
+    const win = window as unknown as { gm_authFailure?: (() => void) | undefined };
     const prevAuthFailure = win.gm_authFailure;
     const origError = console.error;
 

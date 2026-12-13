@@ -56,7 +56,17 @@ function baseOptions() {
         border: { display: false },
         ticks: { color: muted, font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 },
       },
-      y: { display: false },
+      y: {
+        display: true,
+        grid: { color: token("--border") },
+        border: { display: false },
+        ticks: {
+          color: muted,
+          font: { size: 9 },
+          maxTicksLimit: 4,
+          callback: (value: string | number) => fmt(Number(value)),
+        },
+      },
     },
   } as const;
 }

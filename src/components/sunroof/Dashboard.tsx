@@ -34,7 +34,7 @@ import { useGooglePlacesSearch, type GooglePlaceMatch } from "@/hooks/use-google
 import { cn } from "@/lib/utils";
 import { fmt } from "@/lib/i18n";
 import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
-import { calc, type Building, type BuildingType } from "@/lib/solar";
+import { calc, PANEL_WATT_OPTIONS, type Building, type BuildingType } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import MapView, { type MapController } from "./MapView";
 import { SidebarNav } from "./SidebarNav";
@@ -42,7 +42,7 @@ import { CountUp, Glass, Ring } from "./bits";
 import { MonthlyBars, SavingsArea } from "./charts";
 
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
-const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? "";
+const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
 
 export default function Dashboard() {
   return (
@@ -75,7 +75,6 @@ function DashboardContent() {
     inputsFor,
     patchInputs,
     totalMwh,
-    avgKwh,
     downloadPdf,
   } = useSolar();
 
@@ -99,7 +98,7 @@ function DashboardContent() {
     [selected, inp, cfg],
   );
 
-  const vsAvg = res ? Math.round((res.yearlyKwh / avgKwh - 1) * 100) : 0;
+  const vsAvg = res ? Math.round((res.yearlyKwh / cfg.averageThaneAnnualKwh - 1) * 100) : 0;
 
   const handleMapReady = useCallback((controller: MapController) => {
     map.current = controller;
@@ -501,6 +500,11 @@ function DashboardContent() {
                   <div className="mt-3 h-28">
                     <MonthlyBars values={res.monthly} labels={monthLabels} />
                   </div>
+                  {res.oversized && (
+                    <p className="mt-3 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                      {t.oversizedWarning}
+                    </p>
+                  )}
                 </Glass>
 
                 <Glass>
@@ -651,11 +655,29 @@ function DashboardContent() {
                   <Control label={t.panelCount} value={String(res.panels)}>
                     <Slider
                       min={1}
-                      max={res.maxPanels}
+                      max={Math.max(1, res.maxPanels)}
                       step={1}
-                      value={[res.panels]}
+                      value={[Math.min(Math.max(1, res.panels), Math.max(1, res.maxPanels))]}
                       onValueChange={([v]) => patchInputs(selected.id, { panels: v ?? null })}
                     />
+                  </Control>
+                  <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
+                    <select
+                      value={res.panelWatt}
+                      onChange={(e) =>
+                        patchInputs(selected.id, {
+                          panelWatt: Number(e.target.value),
+                          panels: null,
+                        })
+                      }
+                      className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                    >
+                      {PANEL_WATT_OPTIONS.map((watt) => (
+                        <option key={watt} value={watt}>
+                          {watt} W
+                        </option>
+                      ))}
+                    </select>
                   </Control>
                   <Control label={t.roofPct} value={`${inp.roofPct}%`}>
                     <Slider
@@ -680,6 +702,13 @@ function DashboardContent() {
                       onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
                     />
                   </label>
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span>{t.netMetering}</span>
+                    <Switch
+                      checked={inp.netMetering ?? cfg.netMeteringDefault}
+                      onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
+                    />
+                  </label>
                   <div className="flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs">
                     <BarChart3
                       className={cn("size-4", res.billCover > 1 ? "text-warning" : "text-primary")}
@@ -691,6 +720,31 @@ function DashboardContent() {
                   </div>
                 </div>
               </Glass>
+              <details className="glass rounded-2xl p-4 text-xs">
+                <summary className="cursor-pointer font-semibold text-primary">
+                  {t.howCalculated}
+                </summary>
+                <ul className="mt-3 list-disc space-y-1 pl-4 text-muted-foreground">
+                  <li>
+                    {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² × {res.usablePercent}%
+                  </li>
+                  <li>
+                    {t.assumptionPanel}: {res.panelWatt} W, {cfg.panelAreaM2} m² including spacing
+                  </li>
+                  <li>
+                    {t.assumptionSun}: {cfg.peakSunHours} hours/day × {cfg.performanceRatio}{" "}
+                    performance ratio
+                  </li>
+                  <li>
+                    {t.assumptionTariff}: ₹{res.tariff}/kWh; {t.assumptionDegradation}:{" "}
+                    {cfg.degradationPerYear * 100}%/year
+                  </li>
+                  <li>
+                    {t.assumptionEmissions}: {cfg.gridFactor} kg CO₂/kWh; {t.assumptionTrees}:{" "}
+                    {cfg.co2PerTreeKg} kg/tree/year
+                  </li>
+                </ul>
+              </details>
             </div>
           )}
         </div>

@@ -5,41 +5,87 @@ import {
   calc,
   defaultInputs,
   polygonAreaM2,
+  subsidyFor,
   type Building,
 } from "./solar";
 
-const roof: Building = {
-  id: "t",
-  name: "T",
-  locality: "T",
-  localityMr: "T",
-  address: "",
+const building = (type: Building["type"], footprint = 164): Building => ({
+  id: `test-${type}`,
+  name: "Test building",
+  locality: "Thane",
+  localityMr: "ठाणे",
+  address: "Thane",
   lat: 19.2,
   lng: 72.97,
-  type: "residential",
-  footprint: 700,
+  type,
+  footprint,
   suitability: 80,
-  bill: 5000,
-};
+  bill: 7200,
+});
 
 describe("solar estimate formulas", () => {
-  const r = calc(roof, defaultInputs(roof, DEFAULT_CONFIG), DEFAULT_CONFIG);
+  it("uses building-type defaults and floor-based panel capacity", () => {
+    const b = building("society");
+    const r = calc(b, defaultInputs(b, DEFAULT_CONFIG), DEFAULT_CONFIG);
+    expect(r.totalRoofArea).toBe(164);
+    expect(r.usablePercent).toBe(55);
+    expect(r.usableArea).toBeCloseTo(90.2, 6);
+    expect(r.maxPanels).toBe(Math.floor(90.2 / 2.2));
+    expect(r.panels).toBe(r.maxPanels);
+    expect(r.systemKw).toBeCloseTo((r.maxPanels * 540) / 1000, 6);
+  });
 
-  it("usable area is half the footprint", () => {
-    expect(r.usableArea).toBe(350);
+  it("returns a not-suitable result for a tiny roof", () => {
+    const r = calc(
+      building("residential", 9.9),
+      defaultInputs(building("residential", 9.9), DEFAULT_CONFIG),
+      DEFAULT_CONFIG,
+    );
+    expect(r.notSuitable).toBe(true);
+    expect(r.maxPanels).toBe(2);
   });
-  it("system size is usable area / 7", () => {
-    expect(r.systemKw).toBeCloseTo(50, 6);
+
+  it("clamps a panel slider value to maxPanels after usable percent changes", () => {
+    const b = building("residential");
+    const r = calc(
+      b,
+      { ...defaultInputs(b, DEFAULT_CONFIG), roofPct: 10, panels: 999 },
+      DEFAULT_CONFIG,
+    );
+    expect(r.maxPanels).toBe(Math.floor(16.4 / 2.2));
+    expect(r.panels).toBe(r.maxPanels);
   });
-  it("yearly generation is kW * 1400 * 0.78", () => {
-    expect(r.yearlyKwh).toBeCloseTo(54600, 4);
+
+  it("limits savings to consumption and flags an oversized low-bill system", () => {
+    const b = building("society", 2000);
+    const r = calc(
+      b,
+      { ...defaultInputs(b, DEFAULT_CONFIG), bill: 500, roofPct: 55, panels: null },
+      DEFAULT_CONFIG,
+    );
+    expect(r.annualConsumptionKwh).toBe(600);
+    expect(r.annualSavings).toBeLessThanOrEqual(6000);
+    expect(r.oversized).toBe(true);
   });
-  it("annual savings is yearly kWh * tariff", () => {
-    expect(r.annualSavings).toBeCloseTo(54600 * DEFAULT_CONFIG.tariffResidential, 4);
+
+  it("applies the official subsidy slabs for residential, society and commercial", () => {
+    expect(subsidyFor("residential", 1.5, DEFAULT_CONFIG)).toBe(45000);
+    expect(subsidyFor("residential", 2.5, DEFAULT_CONFIG)).toBe(69000);
+    expect(subsidyFor("residential", 6, DEFAULT_CONFIG)).toBe(78000);
+    expect(subsidyFor("society", 100, DEFAULT_CONFIG)).toBe(1800000);
+    expect(subsidyFor("society", 600, DEFAULT_CONFIG)).toBe(9000000);
+    expect(subsidyFor("commercial", 100, DEFAULT_CONFIG)).toBe(0);
   });
-  it("CO2 avoided is yearly kWh * 0.75", () => {
-    expect(r.co2).toBeCloseTo(40950, 4);
+
+  it("includes seasonal monthly generation and 25-year degradation/escalation", () => {
+    const b = building("residential");
+    const r = calc(b, { ...defaultInputs(b, DEFAULT_CONFIG), panels: 20 }, DEFAULT_CONFIG);
+    expect(r.monthly).toHaveLength(12);
+    expect(r.monthly[6]!).toBeLessThan(r.monthly[3]!);
+    expect(r.cumulative).toHaveLength(26);
+    expect(r.yearlySavings).toHaveLength(25);
   });
+
   it("ships real OpenStreetMap Thane buildings with verified polygons", () => {
     expect(BUILDINGS.length).toBeGreaterThanOrEqual(10);
     for (const b of BUILDINGS) {

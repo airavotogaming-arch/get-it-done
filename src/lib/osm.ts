@@ -45,14 +45,14 @@ interface NominatimItem {
 }
 
 function classifyOsmType(tags: Record<string, string>): BuildingType {
-  const b = (tags.building ?? "").toLowerCase();
-  const name = (tags.name ?? "").toLowerCase();
+  const b = (tags["building"] ?? "").toLowerCase();
+  const name = (tags["name"] ?? "").toLowerCase();
   const levels = Number(tags["building:levels"] ?? 0);
 
   if (
-    tags.shop ||
-    tags.office ||
-    tags.amenity ||
+    tags["shop"] ||
+    tags["office"] ||
+    tags["amenity"] ||
     [
       "commercial",
       "retail",
@@ -111,7 +111,9 @@ function overpassElementToBuilding(el: OverpassElement): Building | null {
   const street = tags["addr:street"] ?? "";
   const suburb = tags["addr:suburb"] ?? tags["addr:neighbourhood"] ?? (street || "Thane");
   const name =
-    tags.name ?? tags["addr:housename"] ?? (street ? `${street} Building` : `Thane Roof #${el.id}`);
+    tags["name"] ??
+    tags["addr:housename"] ??
+    (street ? `${street} Building` : `Thane Roof #${el.id}`);
 
   const addrParts = [
     tags["addr:housenumber"],
@@ -249,20 +251,24 @@ export const searchOsmBuildings = createServerFn({ method: "GET" })
         const footprint = polygonAreaM2(ring);
         if (footprint >= 45 && footprint <= 60000) {
           const tags: Record<string, string> = {
-            name: item.name || item.address?.building || item.address?.shop || "Thane Building",
+            name:
+              item.name || item.address?.["building"] || item.address?.["shop"] || "Thane Building",
             building: item.type ?? "yes",
             ...(item.class ? { [item.class]: item.type ?? "yes" } : {}),
           };
           const type = classifyOsmType(tags);
           const locality =
-            item.address?.suburb || item.address?.neighbourhood || item.address?.road || "Thane";
+            item.address?.["suburb"] ||
+            item.address?.["neighbourhood"] ||
+            item.address?.["road"] ||
+            "Thane";
           const id = `osm-${item.osm_id}`;
           if (!seen.has(id)) {
             seen.add(id);
             results.push({
               id,
               osmId: item.osm_id,
-              name: tags.name!,
+              name: tags["name"]!,
               locality,
               localityMr: locality,
               address: item.display_name ?? `${locality}, Thane, Maharashtra`,

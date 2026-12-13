@@ -3,28 +3,46 @@
 // NOTE: verify against latest official values (MSEDCL tariff orders,
 // PM Surya Ghar subsidy slabs, CEA grid emission factor) before relying on them.
 // ---------------------------------------------------------------------------
+export const PANEL_WATT_OPTIONS = [400, 450, 540, 550] as const;
+
+/**
+ * All editable assumptions used by the solar estimate.
+ * Subsidy values verified against the official National Portal and MNRE guidelines:
+ * https://pmsuryaghar.gov.in/ and https://mnre.gov.in/static/uploads/2025/07/fa89c9df8a171d9bfb30e3c7124fd12e.pdf
+ * The 0.71 kg CO2/kWh factor is explicit so the chosen grid-emissions methodology can be updated.
+ */
 export const DEFAULT_CONFIG = {
-  note: "verify against latest official values",
-  usableRoofFraction: 0.5, // usable_area = footprint_area * 0.5
-  areaPerKw: 7, // m² of roof needed per kW
-  irradianceKwhPerKw: 1400, // kWh per kW per year for Thane
+  note: "Verify against the latest official values before relying on an estimate.",
+  panelAreaM2: 2.2,
+  panelWatt: 540,
+  peakSunHours: 5.0,
   performanceRatio: 0.78,
-  tariffResidential: 9, // Rs per kWh
+  tariffResidential: 9,
   tariffCommercial: 13,
   tariffSociety: 10,
-  gridFactor: 0.75, // kg CO2 per kWh
-  panelWatt: 540,
-  costPerKw: 55000, // Rs installed cost per kW
-  subsidyFirst2Kw: 30000, // Rs per kW, residential, first 2 kW
-  subsidyThirdKw: 18000, // Rs for the 3rd kW
-  subsidyCap: 78000, // Rs residential cap
-  subsidySocietyPerKw: 18000, // Rs per kW for housing societies
-  subsidySocietyMaxKw: 500,
-  co2PerTreeKg: 21, // kg CO2 absorbed per tree per year
+  exportRate: 3,
+  netMeteringDefault: true,
+  costPerKwUpTo10: 55000,
+  costPerKwAbove10: 50000,
+  gridFactor: 0.71,
+  co2PerTreeKg: 21,
   degradationPerYear: 0.005,
-  // Share of yearly generation per month (Jan..Dec), monsoon dip Jun-Sep.
+  tariffEscalationPerYear: 0.03,
+  averageThaneSystemKw: 4,
+  averageThaneAnnualKwh: 5600,
+  subsidyFirst2Kw: 30000,
+  subsidyThirdKw: 18000,
+  subsidyCap: 78000,
+  subsidySocietyPerKw: 18000,
+  subsidySocietyMaxKw: 500,
+  // Share of yearly generation per month (Jan..Dec), with a visible Jun-Sep monsoon dip.
   monthlyShare: [0.088, 0.09, 0.103, 0.104, 0.102, 0.068, 0.053, 0.055, 0.07, 0.087, 0.089, 0.091],
-};
+  // Legacy aliases kept for existing methodology/settings screens.
+  usableRoofFraction: 0.5,
+  areaPerKw: 2.2 / 0.54,
+  irradianceKwhPerKw: 1825,
+  costPerKw: 55000,
+} as const;
 
 export type SolarConfig = typeof DEFAULT_CONFIG;
 export type BuildingType = "residential" | "commercial" | "society";
@@ -53,7 +71,7 @@ export function polygonAreaM2(polygon: [number, number][]): number {
   const R = 6371000;
   const lat0 = (polygon.reduce((s, [lat]) => s + lat, 0) / polygon.length) * (Math.PI / 180);
   const cosLat = Math.cos(lat0);
-  const xy = polygon.map(([lat, lng]) => [
+  const xy: [number, number][] = polygon.map(([lat, lng]) => [
     lng * (Math.PI / 180) * R * cosLat,
     lat * (Math.PI / 180) * R,
   ]);
@@ -398,10 +416,12 @@ export const BUILDINGS: Building[] = RAW_OSM_BUILDINGS.map((seed) => {
 });
 
 export interface Inputs {
-  roofPct: number; // usable roof area %
-  panels: number | null; // null = fill the usable roof
+  roofPct: number;
+  panels: number | null;
+  panelWatt?: number;
   subsidy: boolean;
-  bill: number; // Rs per month
+  bill: number;
+  netMetering?: boolean;
 }
 
 export function tariffFor(type: BuildingType, cfg: SolarConfig): number {
@@ -410,57 +430,130 @@ export function tariffFor(type: BuildingType, cfg: SolarConfig): number {
   return cfg.tariffResidential;
 }
 
+export function defaultRoofPercent(type: BuildingType): number {
+  if (type === "commercial") return 60;
+  if (type === "society") return 55;
+  return 50;
+}
+
 export function subsidyFor(type: BuildingType, kw: number, cfg: SolarConfig): number {
+  const capacity = Math.max(0, kw);
   if (type === "commercial") return 0;
-  if (type === "society") return Math.min(kw, cfg.subsidySocietyMaxKw) * cfg.subsidySocietyPerKw;
-  const first = Math.min(kw, 2) * cfg.subsidyFirst2Kw;
-  const third = Math.max(0, Math.min(kw, 3) - 2) * cfg.subsidyThirdKw;
+  if (type === "society")
+    return Math.min(capacity, cfg.subsidySocietyMaxKw) * cfg.subsidySocietyPerKw;
+  const first = Math.min(capacity, 2) * cfg.subsidyFirst2Kw;
+  const third = Math.max(0, Math.min(capacity, 3) - 2) * cfg.subsidyThirdKw;
   return Math.min(first + third, cfg.subsidyCap);
 }
 
 export function defaultInputs(b: Building, cfg: SolarConfig): Inputs {
   return {
-    roofPct: Math.round(cfg.usableRoofFraction * 100),
+    roofPct: defaultRoofPercent(b.type),
     panels: null,
-    subsidy: true,
+    panelWatt: cfg.panelWatt,
+    subsidy: b.type !== "commercial",
     bill: b.bill,
+    netMetering: cfg.netMeteringDefault,
   };
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function annualSavingsForGeneration(
+  generationKwh: number,
+  annualConsumptionKwh: number,
+  tariff: number,
+  exportRate: number,
+  netMetering: boolean,
+) {
+  const selfUsedKwh = Math.min(generationKwh, annualConsumptionKwh);
+  const exportedKwh = Math.max(0, generationKwh - selfUsedKwh);
+  const rawSavings = selfUsedKwh * tariff + (netMetering ? exportedKwh * exportRate : 0);
+  return { selfUsedKwh, exportedKwh, rawSavings };
+}
+
+/** Pure estimate: every displayed solar, cost, savings and impact number derives from these inputs. */
 export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
-  const usableArea = b.footprint * (inp.roofPct / 100);
-  const maxKw = usableArea / cfg.areaPerKw;
-  const panelKw = cfg.panelWatt / 1000;
-  const maxPanels = Math.max(1, Math.ceil(maxKw / panelKw));
-  const panels = Math.min(maxPanels, Math.max(1, inp.panels ?? maxPanels));
-  const systemKw = Math.min(maxKw, panels * panelKw);
-  const yearlyKwh = systemKw * cfg.irradianceKwhPerKw * cfg.performanceRatio;
+  const totalRoofArea = Math.max(0, b.footprint);
+  const usablePercent = clamp(
+    Number.isFinite(inp.roofPct) ? inp.roofPct : defaultRoofPercent(b.type),
+    0,
+    100,
+  );
+  const usableArea = totalRoofArea * (usablePercent / 100);
+  const panelWatt = PANEL_WATT_OPTIONS.includes(
+    (inp.panelWatt ?? cfg.panelWatt) as (typeof PANEL_WATT_OPTIONS)[number],
+  )
+    ? (inp.panelWatt ?? cfg.panelWatt)
+    : cfg.panelWatt;
+  const maxPanels = Math.floor(usableArea / cfg.panelAreaM2);
+  const requestedPanels = inp.panels ?? maxPanels;
+  const panels = clamp(Math.floor(requestedPanels), 0, maxPanels);
+  const systemKw = (panels * panelWatt) / 1000;
+  const orientationFactor = 1;
+  const annualKwh = systemKw * cfg.peakSunHours * 365 * cfg.performanceRatio * orientationFactor;
   const tariff = tariffFor(b.type, cfg);
-  const annualSavings = yearlyKwh * tariff;
-  const co2 = yearlyKwh * cfg.gridFactor;
+  const annualConsumptionKwh = tariff > 0 ? (Math.max(0, inp.bill) * 12) / tariff : 0;
+  const netMetering = inp.netMetering ?? cfg.netMeteringDefault;
+  const flow = annualSavingsForGeneration(
+    annualKwh,
+    annualConsumptionKwh,
+    tariff,
+    cfg.exportRate,
+    netMetering,
+  );
+  const annualBill = Math.max(0, inp.bill) * 12;
+  const annualSavings = Math.min(flow.rawSavings, annualBill);
+  const co2 = annualKwh * cfg.gridFactor;
   const trees = co2 / cfg.co2PerTreeKg;
-  const grossCost = systemKw * cfg.costPerKw;
+  const grossCost =
+    systemKw <= 10
+      ? systemKw * cfg.costPerKwUpTo10
+      : 10 * cfg.costPerKwUpTo10 + (systemKw - 10) * cfg.costPerKwAbove10;
   const subsidy = inp.subsidy ? subsidyFor(b.type, systemKw, cfg) : 0;
   const netCost = Math.max(0, grossCost - subsidy);
   const payback = annualSavings > 0 ? netCost / annualSavings : 0;
-  const monthly = cfg.monthlyShare.map((s) => s * yearlyKwh);
-  // Net position after each year (savings so far minus what was paid).
+  const monthly = cfg.monthlyShare.map((share) => share * annualKwh);
   const cumulative: number[] = [-netCost];
+  const yearlySavings: number[] = [];
   let run = -netCost;
   let breakEvenYear = 0;
-  for (let y = 1; y <= 25; y++) {
-    run += annualSavings * Math.pow(1 - cfg.degradationPerYear, y - 1);
+  for (let year = 1; year <= 25; year++) {
+    const generation = annualKwh * Math.pow(1 - cfg.degradationPerYear, year - 1);
+    const yearTariff = tariff * Math.pow(1 + cfg.tariffEscalationPerYear, year - 1);
+    const yearExportRate = cfg.exportRate * Math.pow(1 + cfg.tariffEscalationPerYear, year - 1);
+    const yearFlow = annualSavingsForGeneration(
+      generation,
+      annualConsumptionKwh,
+      yearTariff,
+      yearExportRate,
+      netMetering,
+    );
+    const savings = Math.min(
+      yearFlow.rawSavings,
+      annualBill * Math.pow(1 + cfg.tariffEscalationPerYear, year - 1),
+    );
+    yearlySavings.push(savings);
+    run += savings;
     cumulative.push(run);
-    if (breakEvenYear === 0 && run >= 0) breakEvenYear = y;
+    if (breakEvenYear === 0 && run >= 0) breakEvenYear = year;
   }
-  const billCover = inp.bill > 0 ? annualSavings / (inp.bill * 12) : 0;
   return {
+    totalRoofArea,
     usableArea,
+    usablePercent,
+    panelWatt,
     maxPanels,
     panels,
     systemKw,
-    yearlyKwh,
+    annualKwh,
+    yearlyKwh: annualKwh,
     tariff,
+    annualConsumptionKwh,
+    selfUsedKwh: flow.selfUsedKwh,
+    exportedKwh: flow.exportedKwh,
     annualSavings,
     co2,
     trees,
@@ -470,8 +563,12 @@ export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
     payback,
     monthly,
     cumulative,
+    yearlySavings,
     breakEvenYear,
-    billCover,
+    billCover: annualBill > 0 ? annualSavings / annualBill : 0,
+    oversized: annualKwh > annualConsumptionKwh && annualConsumptionKwh > 0,
+    notSuitable: totalRoofArea < 10 || maxPanels === 0,
+    orientationFactor,
   };
 }
 
