@@ -194,6 +194,24 @@ const en = {
   loanMonths: "Loan term (months)",
   monthlyEmi: "Monthly EMI",
   monthlySavings: "Monthly solar savings",
+  advisorTitle: "SunRoof AI Advisor",
+  advisorSubtitle: "Ask about this building's calculated solar estimate.",
+  advisorWelcome:
+    "I can explain the estimate, answer solar questions, and suggest practical next steps based on this building's data.",
+  advisorPrompts: [
+    "Explain this estimate in plain language",
+    "What should I verify before installation?",
+    "How could I improve this estimate?",
+  ],
+  advisorPlaceholder: "Ask a question about this solar estimate…",
+  advisorSend: "Send question",
+  advisorThinking: "Thinking…",
+  advisorPrivacy:
+    "Your question and estimate data are sent to Groq to generate a reply. Avoid sharing personal or account details.",
+  advisorNotConfigured:
+    "The advisor is not configured yet. Add GROQ_API_KEY to the server environment and restart or redeploy.",
+  advisorRateLimited: "Too many questions in a short time. Please wait a minute and try again.",
+  advisorUnavailable: "The advisor could not respond right now. Please try again shortly.",
   installerQuotes: "Get installer quotes",
   yourName: "Your name",
   phone: "Phone",
@@ -395,6 +413,24 @@ const mr: typeof en = {
   loanMonths: "कर्ज कालावधी (महिने)",
   monthlyEmi: "मासिक EMI",
   monthlySavings: "मासिक सौर बचत",
+  advisorTitle: "सनरूफ AI सल्लागार",
+  advisorSubtitle: "या इमारतीच्या सौर अंदाजाबद्दल विचारा.",
+  advisorWelcome:
+    "या इमारतीच्या माहितीवरून मी अंदाज समजावू शकतो, सौर ऊर्जेबद्दल प्रश्नांची उत्तरे देऊ शकतो आणि पुढील व्यावहारिक पावले सुचवू शकतो.",
+  advisorPrompts: [
+    "हा अंदाज सोप्या भाषेत समजावून सांगा",
+    "बसवण्यापूर्वी काय तपासावे?",
+    "हा अंदाज कसा सुधारता येईल?",
+  ],
+  advisorPlaceholder: "या सौर अंदाजाबद्दल प्रश्न विचारा…",
+  advisorSend: "प्रश्न पाठवा",
+  advisorThinking: "विचार करत आहे…",
+  advisorPrivacy:
+    "उत्तरासाठी तुमचा प्रश्न आणि अंदाजाची माहिती Groq कडे पाठवली जाते. वैयक्तिक किंवा खात्याची माहिती देऊ नका.",
+  advisorNotConfigured:
+    "सल्लागार अजून कॉन्फिगर केलेला नाही. सर्व्हरच्या environment मध्ये GROQ_API_KEY जोडा आणि पुन्हा सुरू करा किंवा deploy करा.",
+  advisorRateLimited: "थोड्या वेळात खूप प्रश्न आले. एक मिनिट थांबून पुन्हा प्रयत्न करा.",
+  advisorUnavailable: "सध्या उत्तर मिळू शकले नाही. कृपया थोड्या वेळाने पुन्हा प्रयत्न करा.",
   installerQuotes: "इन्स्टॉलर कोट मिळवा",
   yourName: "तुमचे नाव",
   phone: "फोन",
@@ -402,7 +438,8 @@ const mr: typeof en = {
   message: "संदेश (ऐच्छिक)",
   submit: "कोट मागवा",
   quoteSuccess: "तुमची विनंती मिळाली. इन्स्टॉलर तुमच्याशी संपर्क करू शकतो.",
-  sourceNote: "ठाणे तुलना ५,६०० kWh/वर्ष संदर्भ छतावर आधारित आहे. पद्धत: MNRE Grid-connected Rooftop Solar Programme (mnre.gov.in). हा फक्त अंदाज आहे, प्रत्यक्ष पाहणी आवश्यक.",
+  sourceNote:
+    "ठाणे तुलना ५,६०० kWh/वर्ष संदर्भ छतावर आधारित आहे. पद्धत: MNRE Grid-connected Rooftop Solar Programme (mnre.gov.in). हा फक्त अंदाज आहे, प्रत्यक्ष पाहणी आवश्यक.",
   months: ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"],
 };
 

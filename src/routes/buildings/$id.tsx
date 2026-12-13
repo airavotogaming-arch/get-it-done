@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Check, FileDown, MapPin, RotateCcw, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AiAdvisor } from "@/components/sunroof/AiAdvisor";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { PageShell } from "@/components/sunroof/PageShell";
@@ -247,6 +248,8 @@ function BuildingDetailPage() {
           detail={`${t.subsidyAmount}: ₹${fmt(res.subsidy)}`}
         />
       </div>
+
+      <AiAdvisor building={building} inputs={inp} result={res} lang={lang} />
 
       {/* Interactive controls + charts */}
       <div className="grid gap-6 lg:grid-cols-12">

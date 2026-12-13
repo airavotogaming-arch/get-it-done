@@ -22,3 +22,7 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+## SunRoof AI Advisor
+
+The building detail page includes a Groq-powered advisor. Configure `GROQ_API_KEY` as a **server-side secret/environment variable** in the deployment platform, then redeploy or restart the server. Do not use a `VITE_` prefix or put the key in browser code. `GROQ_MODEL` is optional; when omitted the server uses `llama-3.3-70b-versatile`. For local development, place these values in an ignored `.env.local` file. The advisor sends the current building estimate and the user's question to Groq; it does not persist chat history.
