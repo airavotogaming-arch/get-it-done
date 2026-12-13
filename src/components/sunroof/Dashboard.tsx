@@ -50,8 +50,6 @@ import {
 
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
 const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
-const FALLBACK_IMAGE =
-  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='800' height='450'%3E%3Crect width='100%25' height='100%25' fill='%23151b1d'/%3E%3Ctext x='50%25' y='50%25' fill='%23bef264' text-anchor='middle' font-size='28'%3EImage unavailable%3C/text%3E%3C/svg%3E";
 
 export default function Dashboard() {
   return (
@@ -664,9 +662,8 @@ function DashboardContent() {
                   close={t.footer}
                   previous={t.previous}
                   next={t.next}
-                  fallback={FALLBACK_IMAGE}
-                  photo={`https://maps.googleapis.com/maps/api/streetview?size=900x500&location=${selected.lat},${selected.lng}&key=${GOOGLE_MAPS_API_KEY}`}
-                  roof={`https://maps.googleapis.com/maps/api/staticmap?center=${selected.lat},${selected.lng}&zoom=20&size=900x500&maptype=satellite&key=${GOOGLE_MAPS_API_KEY}`}
+                  loadingLabel={t.photoLoading}
+                  streetViewUnavailableLabel={t.photoStreetViewUnavailable}
                 />
               </div>
               <BuildingDetailsCard

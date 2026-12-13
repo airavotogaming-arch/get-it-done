@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { Map as GoogleMap, useMap } from "@vis.gl/react-google-maps";
 import {
   Calculator,
   HelpCircle,
@@ -34,29 +35,120 @@ type Props = {
   result: Result;
   title: string;
   details: string;
-  photo: string;
-  roof: string;
-  fallback: string;
   close: string;
   previous: string;
   next: string;
+  loadingLabel: string;
+  streetViewUnavailableLabel: string;
 };
+
+function StreetViewPanoramaLayer({
+  lat,
+  lng,
+  onStatus,
+}: {
+  lat: number;
+  lng: number;
+  onStatus: (status: "loading" | "ready" | "unavailable") => void;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map) return;
+    let cancelled = false;
+    const panorama = map.getStreetView();
+    onStatus("loading");
+
+    new google.maps.StreetViewService()
+      .getPanorama({ location: { lat, lng }, radius: 300 })
+      .then(({ data }) => {
+        if (cancelled) return;
+        const panoId = data.location?.pano;
+        if (!panoId) {
+          onStatus("unavailable");
+          return;
+        }
+        panorama.setPano(panoId);
+        panorama.setPov({ heading: 0, pitch: 0 });
+        panorama.setVisible(true);
+        onStatus("ready");
+      })
+      .catch(() => {
+        if (!cancelled) onStatus("unavailable");
+      });
+
+    return () => {
+      cancelled = true;
+      panorama.setVisible(false);
+    };
+  }, [map, lat, lng, onStatus]);
+
+  return null;
+}
+
+function BuildingPhotoPreview({
+  building,
+  mode,
+  loadingLabel,
+  streetViewUnavailableLabel,
+}: {
+  building: Building;
+  mode: "street" | "satellite";
+  loadingLabel: string;
+  streetViewUnavailableLabel: string;
+}) {
+  const [streetViewStatus, setStreetViewStatus] = useState<"loading" | "ready" | "unavailable">(
+    "loading",
+  );
+
+  return (
+    <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-muted">
+      <GoogleMap
+        mapId="DEMO_MAP_ID"
+        defaultCenter={{ lat: building.lat, lng: building.lng }}
+        defaultZoom={mode === "satellite" ? 20 : 16}
+        maxZoom={21}
+        mapTypeId={mode === "satellite" ? "satellite" : "roadmap"}
+        backgroundColor="#0b0b0b"
+        gestureHandling="greedy"
+        disableDefaultUI={true}
+        streetViewControl={false}
+        mapTypeControl={false}
+        fullscreenControl={false}
+        zoomControl={false}
+        keyboardShortcuts={false}
+        style={{ width: "100%", height: "100%" }}
+      >
+        {mode === "street" && (
+          <StreetViewPanoramaLayer
+            lat={building.lat}
+            lng={building.lng}
+            onStatus={setStreetViewStatus}
+          />
+        )}
+      </GoogleMap>
+      {mode === "street" && streetViewStatus !== "ready" && (
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-[#0b0b0b]/80 px-4 text-center text-sm text-muted-foreground">
+          {streetViewStatus === "loading" ? loadingLabel : streetViewUnavailableLabel}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function BuildingPhotoDialog({
   building,
   result,
   title,
   details,
-  photo,
-  roof,
-  fallback,
   close,
   previous,
   next,
+  loadingLabel,
+  streetViewUnavailableLabel,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
-  const images = useMemo(() => [photo, roof], [photo, roof]);
   return (
     <>
       <Button
@@ -76,32 +168,20 @@ export function BuildingPhotoDialog({
             <DialogTitle>{building.name}</DialogTitle>
             <DialogDescription>{details}</DialogDescription>
           </DialogHeader>
-          <div className="overflow-hidden rounded-xl border border-border bg-muted">
-            <img
-              src={images[index]}
-              alt={index === 0 ? `${building.name} Street View` : `${building.name} satellite roof`}
-              className="aspect-video w-full object-cover"
-              onError={(e) => {
-                e.currentTarget.src = fallback;
-              }}
-            />
-          </div>
+          <BuildingPhotoPreview
+            building={building}
+            mode={index === 0 ? "street" : "satellite"}
+            loadingLabel={loadingLabel}
+            streetViewUnavailableLabel={streetViewUnavailableLabel}
+          />
           <div className="flex items-center justify-between gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIndex((index + images.length - 1) % images.length)}
-            >
+            <Button variant="outline" size="sm" onClick={() => setIndex((index + 1) % 2)}>
               {previous}
             </Button>
             <span className="text-xs text-muted-foreground">
               {index === 0 ? "Street View" : "Satellite roof"} · {result.confidence} confidence
             </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIndex((index + 1) % images.length)}
-            >
+            <Button variant="outline" size="sm" onClick={() => setIndex((index + 1) % 2)}>
               {next}
             </Button>
           </div>
