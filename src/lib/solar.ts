@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// SunRoof Thane — editable assumptions (config.json-style).
+// SunRoof Thane — solar estimation config & real OpenStreetMap building data.
 // NOTE: verify against latest official values (MSEDCL tariff orders,
 // PM Surya Ghar subsidy slabs, CEA grid emission factor) before relying on them.
 // ---------------------------------------------------------------------------
@@ -31,6 +31,7 @@ export type BuildingType = "residential" | "commercial" | "society";
 
 export interface Building {
   id: string;
+  osmId?: number;
   name: string;
   locality: string;
   localityMr: string;
@@ -38,31 +39,363 @@ export interface Building {
   lat: number;
   lng: number;
   type: BuildingType;
-  footprint: number; // m²
+  footprint: number; // m² computed from real OSM polygon geometry
   suitability: number; // %
-  bill: number; // Rs per month
+  bill: number; // Rs per month (estimated baseline)
+  polygon?: [number, number][]; // real OpenStreetMap building outline [lat, lng][]
+  levels?: number;
+  isLiveOsm?: boolean;
 }
 
-// Sample buildings (illustrative, not real survey data).
-export const BUILDINGS: Building[] = [
-  { id: "vartak", name: "Sai Darshan CHS", locality: "Vartak Nagar", localityMr: "वर्तक नगर", address: "Pokhran Road No. 1, Vartak Nagar, Thane (W) 400606", lat: 19.2096, lng: 72.962, type: "society", footprint: 840, suitability: 82, bill: 68000 },
-  { id: "ghodbunder", name: "Lake View Residency", locality: "Ghodbunder Road", localityMr: "घोडबंदर रोड", address: "Ghodbunder Road, Kasarvadavali, Thane (W) 400615", lat: 19.253, lng: 72.9712, type: "society", footprint: 1260, suitability: 88, bill: 110000 },
-  { id: "majiwada", name: "Majiwada Trade Centre", locality: "Majiwada", localityMr: "माजिवडा", address: "Majiwada Junction, Thane (W) 400601", lat: 19.216, lng: 72.979, type: "commercial", footprint: 1680, suitability: 76, bill: 240000 },
-  { id: "kopri", name: "Shanti Niwas", locality: "Kopri", localityMr: "कोपरी", address: "Kopri Colony, Thane (E) 400603", lat: 19.181, lng: 72.975, type: "residential", footprint: 140, suitability: 71, bill: 4200 },
-  { id: "naupada", name: "Gokhale Bungalow", locality: "Naupada", localityMr: "नौपाडा", address: "Gokhale Road, Naupada, Thane (W) 400602", lat: 19.188, lng: 72.97, type: "residential", footprint: 196, suitability: 79, bill: 6500 },
-  { id: "wagle", name: "Wagle Industrial Unit 14", locality: "Wagle Estate", localityMr: "वागळे इस्टेट", address: "Road No. 16, Wagle Industrial Estate, Thane (W) 400604", lat: 19.195, lng: 72.95, type: "commercial", footprint: 2520, suitability: 91, bill: 380000 },
-  { id: "kolshet", name: "Kolshet Greens Tower", locality: "Kolshet", localityMr: "कोलशेत", address: "Kolshet Road, Thane (W) 400607", lat: 19.239, lng: 72.988, type: "society", footprint: 980, suitability: 85, bill: 82000 },
-  { id: "manpada", name: "Hillside Row House", locality: "Manpada", localityMr: "मानपाडा", address: "Manpada, Ghodbunder Road, Thane (W) 400610", lat: 19.233, lng: 72.974, type: "residential", footprint: 112, suitability: 67, bill: 3600 },
+/** Geodesic planar-projected area (m²) for a lat/lng polygon ring. */
+export function polygonAreaM2(polygon: [number, number][]): number {
+  if (polygon.length < 3) return 0;
+  const R = 6371000;
+  const lat0 = (polygon.reduce((s, [lat]) => s + lat, 0) / polygon.length) * (Math.PI / 180);
+  const cosLat = Math.cos(lat0);
+  const xy = polygon.map(([lat, lng]) => [
+    lng * (Math.PI / 180) * R * cosLat,
+    lat * (Math.PI / 180) * R,
+  ]);
+  let sum = 0;
+  for (let i = 0; i < xy.length; i++) {
+    const [x1, y1] = xy[i]!;
+    const [x2, y2] = xy[(i + 1) % xy.length]!;
+    sum += x1 * y2 - x2 * y1;
+  }
+  return Math.max(1, Math.round(Math.abs(sum) / 2));
+}
+
+export function polygonCentroid(polygon: [number, number][]): [number, number] {
+  if (polygon.length === 0) return [19.2183, 72.9781];
+  const lat = polygon.reduce((s, [y]) => s + y, 0) / polygon.length;
+  const lng = polygon.reduce((s, [, x]) => s + x, 0) / polygon.length;
+  return [+lat.toFixed(6), +lng.toFixed(6)];
+}
+
+export function estimateBaselineBill(type: BuildingType, footprintM2: number, levels = 1): number {
+  const effectiveArea = footprintM2 * Math.max(1, Math.min(levels, 8));
+  if (type === "commercial") return Math.max(15000, Math.round((effectiveArea * 95) / 1000) * 1000);
+  if (type === "society") return Math.max(12000, Math.round((effectiveArea * 35) / 500) * 500);
+  return Math.max(2500, Math.round((footprintM2 * 22) / 100) * 100);
+}
+
+export function estimateSuitability(footprintM2: number, vertices: number): number {
+  const sizeBonus = footprintM2 >= 1500 ? 12 : footprintM2 >= 500 ? 8 : 3;
+  const shapePenalty = vertices > 20 ? 4 : 0;
+  return Math.min(94, Math.max(68, 74 + sizeBonus - shapePenalty));
+}
+
+interface RawOsmSeed {
+  id: string;
+  osmId: number;
+  name: string;
+  locality: string;
+  localityMr: string;
+  address: string;
+  type: BuildingType;
+  levels?: number;
+  suitability?: number;
+  polygon: [number, number][];
+}
+
+// Real Thane buildings with exact OpenStreetMap Way IDs & polygon outlines.
+const RAW_OSM_BUILDINGS: RawOsmSeed[] = [
+  {
+    id: "osm-384551648",
+    osmId: 384551648,
+    name: "Viviana Mall",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Eastern Express Highway, Majiwada, Thane (W) 400601",
+    type: "commercial",
+    levels: 3,
+    suitability: 92,
+    polygon: [
+      [19.209156, 72.970789],
+      [19.20906, 72.970687],
+      [19.208966, 72.970669],
+      [19.20887, 72.97065],
+      [19.208677, 72.970593],
+      [19.208573, 72.970725],
+      [19.208468, 72.970618],
+      [19.20834, 72.970489],
+      [19.207843, 72.971015],
+      [19.20758, 72.971293],
+      [19.207593, 72.971377],
+      [19.208095, 72.971881],
+      [19.208214, 72.971878],
+      [19.208391, 72.971709],
+      [19.208528, 72.971857],
+      [19.208333, 72.972103],
+      [19.208471, 72.972281],
+      [19.208893, 72.972715],
+      [19.209375, 72.972218],
+      [19.209882, 72.97169],
+      [19.209619, 72.971411],
+      [19.209792, 72.971234],
+      [19.209412, 72.9708],
+      [19.209204, 72.970743],
+    ],
+  },
+  {
+    id: "osm-194579567",
+    osmId: 194579567,
+    name: "Korum Mall",
+    locality: "Samata Nagar",
+    localityMr: "समता नगर",
+    address: "Cadbury Junction, Eastern Express Highway, Thane (W) 400606",
+    type: "commercial",
+    levels: 4,
+    suitability: 90,
+    polygon: [
+      [19.203499, 72.964246],
+      [19.202269, 72.965542],
+      [19.202593, 72.965886],
+      [19.203443, 72.964991],
+      [19.203543, 72.965097],
+      [19.203922, 72.964697],
+    ],
+  },
+  {
+    id: "osm-234977123",
+    osmId: 234977123,
+    name: "High Street Mall",
+    locality: "Kapurbawdi",
+    localityMr: "कापूरबावडी",
+    address: "Agra Road, Kapurbawdi Junction, Thane (W) 400607",
+    type: "commercial",
+    levels: 3,
+    suitability: 88,
+    polygon: [
+      [19.217402, 72.980244],
+      [19.216867, 72.980333],
+      [19.216897, 72.980536],
+      [19.216796, 72.980553],
+      [19.216925, 72.981423],
+      [19.217561, 72.981317],
+    ],
+  },
+  {
+    id: "osm-353157826",
+    osmId: 353157826,
+    name: "R-Mall (Ghodbunder)",
+    locality: "Manpada",
+    localityMr: "मानपाडा",
+    address: "Ghodbunder Road, Manpada, Thane (W) 400607",
+    type: "commercial",
+    levels: 4,
+    suitability: 87,
+    polygon: [
+      [19.229462, 72.97714],
+      [19.230516, 72.977027],
+      [19.230523, 72.977127],
+      [19.230637, 72.977118],
+      [19.230671, 72.977589],
+      [19.230435, 72.97761],
+      [19.230422, 72.977582],
+      [19.230285, 72.977596],
+      [19.230273, 72.977501],
+      [19.229496, 72.977567],
+    ],
+  },
+  {
+    id: "osm-234978229",
+    osmId: 234978229,
+    name: "VPM'S Polytechnic",
+    locality: "Chendani",
+    localityMr: "चेंदणी",
+    address: "Chendani Bunder Road, Thane (E) 400601",
+    type: "commercial",
+    levels: 2,
+    suitability: 86,
+    polygon: [
+      [19.190511, 72.980798],
+      [19.190404, 72.98075],
+      [19.19033, 72.980935],
+      [19.190238, 72.980897],
+      [19.190309, 72.98071],
+      [19.190201, 72.980665],
+      [19.19013, 72.980863],
+      [19.19003, 72.980824],
+      [19.190102, 72.980623],
+      [19.189968, 72.980564],
+      [19.189806, 72.980999],
+      [19.19025, 72.981184],
+      [19.190203, 72.981323],
+      [19.190389, 72.981402],
+      [19.190441, 72.981274],
+      [19.19057, 72.981323],
+      [19.190653, 72.981099],
+      [19.190731, 72.980885],
+      [19.190623, 72.980842],
+      [19.190551, 72.981019],
+      [19.190451, 72.98098],
+    ],
+  },
+  {
+    id: "osm-352774599",
+    osmId: 352774599,
+    name: "Hiranandani Hospital",
+    locality: "Patlipada",
+    localityMr: "पातलीपाडा",
+    address: "Hamilton B, Hiranandani Estate, Off Ghodbunder Rd, Thane (W) 400607",
+    type: "commercial",
+    levels: 5,
+    suitability: 84,
+    polygon: [
+      [19.25254, 72.979932],
+      [19.252672, 72.979998],
+      [19.252722, 72.980034],
+      [19.252755, 72.980111],
+      [19.252747, 72.98017],
+      [19.252692, 72.980259],
+      [19.252647, 72.98028],
+      [19.252433, 72.980175],
+    ],
+  },
+  {
+    id: "osm-352774598",
+    osmId: 352774598,
+    name: "Broadway (Hiranandani Estate)",
+    locality: "Hiranandani Estate",
+    localityMr: "हिरानंदानी इस्टेट",
+    address: "Hiranandani Estate, Ghodbunder Road, Thane (W) 400607",
+    type: "society",
+    levels: 12,
+    suitability: 85,
+    polygon: [
+      [19.254935, 72.980736],
+      [19.255145, 72.980906],
+      [19.255121, 72.980938],
+      [19.255151, 72.980962],
+      [19.255059, 72.98109],
+      [19.25507, 72.981099],
+      [19.25487, 72.981376],
+      [19.254833, 72.981346],
+      [19.254811, 72.981376],
+      [19.254653, 72.981248],
+      [19.254612, 72.981199],
+      [19.254694, 72.981085],
+      [19.254821, 72.981187],
+      [19.254957, 72.980998],
+      [19.254823, 72.98089],
+    ],
+  },
+  {
+    id: "osm-353981752",
+    osmId: 353981752,
+    name: "Milan Hills",
+    locality: "Vartak Nagar",
+    localityMr: "वर्तक नगर",
+    address: "Pu La Deshpande Marg, Vartak Nagar, Thane (W) 400606",
+    type: "society",
+    levels: 18,
+    suitability: 83,
+    polygon: [
+      [19.214416, 72.956896],
+      [19.214184, 72.956911],
+      [19.214128, 72.956827],
+      [19.214181, 72.956609],
+      [19.214247, 72.956665],
+      [19.214296, 72.956601],
+      [19.214464, 72.956745],
+      [19.214418, 72.956806],
+    ],
+  },
+  {
+    id: "osm-355404285",
+    osmId: 355404285,
+    name: "Tarangan Towers",
+    locality: "Panch Pakhadi",
+    localityMr: "पाचपाखाडी",
+    address: "Nitin-Cadbury Flyover, Panch Pakhadi, Thane (W) 400606",
+    type: "society",
+    levels: 12,
+    suitability: 81,
+    polygon: [
+      [19.20237, 72.964045],
+      [19.202576, 72.964109],
+      [19.202505, 72.964364],
+      [19.202498, 72.964389],
+      [19.202292, 72.964325],
+    ],
+  },
+  {
+    id: "osm-353191818",
+    osmId: 353191818,
+    name: "Vidya CHS",
+    locality: "Naupada",
+    localityMr: "नौपाडा",
+    address: "Vishnunagar Lane 2, Naupada, Thane (W) 400602",
+    type: "society",
+    levels: 7,
+    suitability: 79,
+    polygon: [
+      [19.188856, 72.970508],
+      [19.188856, 72.970538],
+      [19.188876, 72.970537],
+      [19.188877, 72.970598],
+      [19.188701, 72.9706],
+      [19.1887, 72.97051],
+    ],
+  },
+  {
+    id: "osm-171177345",
+    osmId: 171177345,
+    name: "Vidarbh Sah Niwas Chawl",
+    locality: "Chaiti Nagar",
+    localityMr: "चैती नगर",
+    address: "1864 Chaiti Nagar, Thane (W) 400606",
+    type: "residential",
+    levels: 1,
+    suitability: 77,
+    polygon: [
+      [19.210777, 72.953084],
+      [19.210792, 72.953322],
+      [19.210901, 72.953328],
+      [19.210899, 72.953079],
+    ],
+  },
+  {
+    id: "osm-355404413",
+    osmId: 355404413,
+    name: "Nadh Bungalow",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Service Road, Majiwada, Thane (W) 400601",
+    type: "residential",
+    levels: 2,
+    suitability: 80,
+    polygon: [
+      [19.208545, 72.97007],
+      [19.208474, 72.970257],
+      [19.208358, 72.970207],
+      [19.208429, 72.970021],
+    ],
+  },
 ];
 
-// Grey count bubbles: buildings not yet analysed, grouped by area (mock).
-export const CLUSTERS = [
-  { lat: 19.2245, lng: 72.9585, count: 18 },
-  { lat: 19.2025, lng: 72.9835, count: 38 },
-  { lat: 19.2455, lng: 72.9595, count: 12 },
-  { lat: 19.1905, lng: 72.9895, count: 5 },
-  { lat: 19.2275, lng: 72.9975, count: 24 },
-];
+export const BUILDINGS: Building[] = RAW_OSM_BUILDINGS.map((seed) => {
+  const footprint = polygonAreaM2(seed.polygon);
+  const [lat, lng] = polygonCentroid(seed.polygon);
+  return {
+    id: seed.id,
+    osmId: seed.osmId,
+    name: seed.name,
+    locality: seed.locality,
+    localityMr: seed.localityMr,
+    address: seed.address,
+    lat,
+    lng,
+    type: seed.type,
+    footprint,
+    suitability: seed.suitability ?? estimateSuitability(footprint, seed.polygon.length),
+    bill: estimateBaselineBill(seed.type, footprint, seed.levels ?? 1),
+    polygon: seed.polygon,
+    ...(seed.levels !== undefined ? { levels: seed.levels } : {}),
+  };
+});
 
 export interface Inputs {
   roofPct: number; // usable roof area %
@@ -86,7 +419,12 @@ export function subsidyFor(type: BuildingType, kw: number, cfg: SolarConfig): nu
 }
 
 export function defaultInputs(b: Building, cfg: SolarConfig): Inputs {
-  return { roofPct: Math.round(cfg.usableRoofFraction * 100), panels: null, subsidy: true, bill: b.bill };
+  return {
+    roofPct: Math.round(cfg.usableRoofFraction * 100),
+    panels: null,
+    subsidy: true,
+    bill: b.bill,
+  };
 }
 
 export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
@@ -117,21 +455,44 @@ export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
   }
   const billCover = inp.bill > 0 ? annualSavings / (inp.bill * 12) : 0;
   return {
-    usableArea, maxPanels, panels, systemKw, yearlyKwh, tariff, annualSavings, co2, trees,
-    grossCost, subsidy, netCost, payback, monthly, cumulative, breakEvenYear, billCover,
+    usableArea,
+    maxPanels,
+    panels,
+    systemKw,
+    yearlyKwh,
+    tariff,
+    annualSavings,
+    co2,
+    trees,
+    grossCost,
+    subsidy,
+    netCost,
+    payback,
+    monthly,
+    cumulative,
+    breakEvenYear,
+    billCover,
   };
 }
 
 export type Result = ReturnType<typeof calc>;
 
-/** Rectangle roof outline (lat/lng corners) sized to the footprint area. */
+/** Real OpenStreetMap roof outline when available; rectangle fallback for minimal fixtures. */
 export function footprintPolygon(b: Building): [number, number][] {
+  if (b.polygon && b.polygon.length >= 3) {
+    return b.polygon;
+  }
   const w = Math.sqrt(b.footprint * 1.5);
   const h = b.footprint / w;
   const rot = ((b.lat * 1000 + b.lng * 700) % 60) * (Math.PI / 180);
   const mLat = 111320;
   const mLng = 111320 * Math.cos((b.lat * Math.PI) / 180);
-  const corners: [number, number][] = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
+  const corners: [number, number][] = [
+    [-w / 2, -h / 2],
+    [w / 2, -h / 2],
+    [w / 2, h / 2],
+    [-w / 2, h / 2],
+  ];
   return corners.map(([x, y]) => {
     const rx = x * Math.cos(rot) - y * Math.sin(rot);
     const ry = x * Math.sin(rot) + y * Math.cos(rot);

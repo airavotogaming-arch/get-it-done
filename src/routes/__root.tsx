@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { SolarProvider } from "../lib/solar-context";
 
 function NotFoundComponent() {
   return (
@@ -85,7 +86,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "description", content: "Rooftop solar potential estimator for Thane, Maharashtra." },
       { name: "author", content: "SunRoof Thane" },
       { property: "og:title", content: "SunRoof Thane" },
-      { property: "og:description", content: "Rooftop solar potential estimator for Thane, Maharashtra." },
+      {
+        property: "og:description",
+        content: "Rooftop solar potential estimator for Thane, Maharashtra.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -128,8 +132,10 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <SolarProvider>
+        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+        <Outlet />
+      </SolarProvider>
     </QueryClientProvider>
   );
 }

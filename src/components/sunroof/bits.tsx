@@ -3,7 +3,9 @@ import { cn } from "@/lib/utils";
 import { fmt } from "@/lib/i18n";
 
 export function Glass({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn("glass pointer-events-auto rounded-[18px] p-4", className)}>{children}</div>;
+  return (
+    <div className={cn("glass pointer-events-auto rounded-[18px] p-4", className)}>{children}</div>
+  );
 }
 
 /** Number that counts up/down to its new value. */
@@ -39,15 +41,30 @@ export function Ring({ pct, size = 64 }: { pct: number; size?: number }) {
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={4} className="stroke-border" />
         <circle
-          cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={4} strokeLinecap="round"
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          strokeWidth={4}
+          className="stroke-border"
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          strokeWidth={4}
+          strokeLinecap="round"
           className="stroke-primary transition-[stroke-dashoffset] duration-1000 ease-out"
-          strokeDasharray={c} strokeDashoffset={c * (1 - p / 100)}
+          strokeDasharray={c}
+          strokeDashoffset={c * (1 - p / 100)}
         />
       </svg>
       <span className="absolute inset-0 grid place-items-center text-sm font-bold">
-        <span><CountUp value={pct} />%</span>
+        <span>
+          <CountUp value={pct} />%
+        </span>
       </span>
     </div>
   );

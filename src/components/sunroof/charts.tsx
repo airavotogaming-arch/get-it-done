@@ -1,11 +1,30 @@
 import { useEffect, useRef } from "react";
 import {
-  BarController, BarElement, CategoryScale, Chart, Filler, LineController, LineElement,
-  LinearScale, PointElement, Tooltip, type Plugin,
+  BarController,
+  BarElement,
+  CategoryScale,
+  Chart,
+  Filler,
+  LineController,
+  LineElement,
+  LinearScale,
+  PointElement,
+  Tooltip,
+  type Plugin,
 } from "chart.js";
 import { fmt } from "@/lib/i18n";
 
-Chart.register(BarController, BarElement, CategoryScale, LinearScale, LineController, LineElement, PointElement, Filler, Tooltip);
+Chart.register(
+  BarController,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  LineController,
+  LineElement,
+  PointElement,
+  Filler,
+  Tooltip,
+);
 
 function token(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -21,12 +40,22 @@ function baseOptions() {
     plugins: {
       legend: { display: false },
       tooltip: {
-        backgroundColor: token("--card"), borderColor: token("--border"), borderWidth: 1,
-        titleColor: muted, bodyColor: token("--foreground"), displayColors: false, padding: 10, cornerRadius: 10,
+        backgroundColor: token("--card"),
+        borderColor: token("--border"),
+        borderWidth: 1,
+        titleColor: muted,
+        bodyColor: token("--foreground"),
+        displayColors: false,
+        padding: 10,
+        cornerRadius: 10,
       },
     },
     scales: {
-      x: { grid: { display: false }, border: { display: false }, ticks: { color: muted, font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 } },
+      x: {
+        grid: { display: false },
+        border: { display: false },
+        ticks: { color: muted, font: { size: 10 }, maxRotation: 0, autoSkipPadding: 8 },
+      },
       y: { display: false },
     },
   } as const;
@@ -40,11 +69,20 @@ export function MonthlyBars({ values, labels }: { values: number[]; labels: stri
     if (!canvas.current) return;
     chart.current = new Chart(canvas.current, {
       type: "bar",
-      data: { labels: [], datasets: [{ data: [], borderRadius: 4, borderSkipped: false, barPercentage: 0.55 }] },
+      data: {
+        labels: [],
+        datasets: [{ data: [], borderRadius: 4, borderSkipped: false, barPercentage: 0.55 }],
+      },
       options: {
         ...baseOptions(),
         animation: { duration: 900, easing: "easeOutQuart" },
-        plugins: { ...baseOptions().plugins, tooltip: { ...baseOptions().plugins.tooltip, callbacks: { label: (c) => `${fmt(Number(c.parsed.y))} kWh` } } },
+        plugins: {
+          ...baseOptions().plugins,
+          tooltip: {
+            ...baseOptions().plugins.tooltip,
+            callbacks: { label: (c) => `${fmt(Number(c.parsed.y))} kWh` },
+          },
+        },
       },
     });
     return () => chart.current?.destroy();
@@ -57,14 +95,24 @@ export function MonthlyBars({ values, labels }: { values: number[]; labels: stri
     const peak = values.indexOf(Math.max(...values));
     c.data.labels = labels;
     ds.data = values;
-    ds.backgroundColor = values.map((_, i) => (i === peak ? token("--primary") : alpha(token("--foreground"), 0.22)));
+    ds.backgroundColor = values.map((_, i) =>
+      i === peak ? token("--primary") : alpha(token("--foreground"), 0.22),
+    );
     c.update();
   }, [values, labels]);
 
   return <canvas ref={canvas} />;
 }
 
-export function SavingsArea({ values, breakEven, label }: { values: number[]; breakEven: number; label: string }) {
+export function SavingsArea({
+  values,
+  breakEven,
+  label,
+}: {
+  values: number[];
+  breakEven: number;
+  label: string;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const chart = useRef<Chart<"line"> | null>(null);
   const meta = useRef({ breakEven, label });
@@ -100,25 +148,39 @@ export function SavingsArea({ values, breakEven, label }: { values: number[]; br
       type: "line",
       data: {
         labels: [],
-        datasets: [{
-          data: [], borderColor: primary, borderWidth: 2, tension: 0.4, fill: true,
-          pointBackgroundColor: primary, pointBorderColor: token("--foreground"), pointBorderWidth: 2,
-          backgroundColor: (c) => {
-            const area = c.chart.chartArea;
-            if (!area) return "transparent";
-            const g = c.chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
-            g.addColorStop(0, alpha(primary, 0.35));
-            g.addColorStop(1, alpha(primary, 0));
-            return g;
+        datasets: [
+          {
+            data: [],
+            borderColor: primary,
+            borderWidth: 2,
+            tension: 0.4,
+            fill: true,
+            pointBackgroundColor: primary,
+            pointBorderColor: token("--foreground"),
+            pointBorderWidth: 2,
+            backgroundColor: (c) => {
+              const area = c.chart.chartArea;
+              if (!area) return "transparent";
+              const g = c.chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+              g.addColorStop(0, alpha(primary, 0.35));
+              g.addColorStop(1, alpha(primary, 0));
+              return g;
+            },
           },
-        }],
+        ],
       },
       options: {
         ...baseOptions(),
         layout: { padding: { top: 36, right: 6 } },
         animation: { duration: 1100, easing: "easeOutQuart" },
         interaction: { mode: "index", intersect: false },
-        plugins: { ...baseOptions().plugins, tooltip: { ...baseOptions().plugins.tooltip, callbacks: { label: (c) => `₹${fmt(Number(c.parsed.y))}` } } },
+        plugins: {
+          ...baseOptions().plugins,
+          tooltip: {
+            ...baseOptions().plugins.tooltip,
+            callbacks: { label: (c) => `₹${fmt(Number(c.parsed.y))}` },
+          },
+        },
       },
       plugins: [bubble],
     });

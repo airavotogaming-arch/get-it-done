@@ -1,0 +1,354 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { STRINGS, fmt, type Lang, type Strings } from "./i18n";
+import {
+  BUILDINGS,
+  DEFAULT_CONFIG,
+  calc,
+  defaultInputs,
+  type Building,
+  type BuildingType,
+  type Inputs,
+  type SolarConfig,
+} from "./solar";
+
+const STORAGE_KEY = "sunroof-thane-state-v2";
+const TYPES: BuildingType[] = ["residential", "commercial", "society"];
+
+interface PersistedState {
+  lang?: Lang;
+  cfg?: Partial<SolarConfig>;
+  inputs?: Record<string, Inputs>;
+  analyzed?: string[];
+  selectedId?: string | null;
+  liveBuildings?: Building[];
+}
+
+interface SolarContextValue {
+  lang: Lang;
+  setLang: (lang: Lang) => void;
+  t: Strings;
+  cfg: SolarConfig;
+  setCfg: React.Dispatch<React.SetStateAction<SolarConfig>>;
+  resetCfg: () => void;
+  buildings: Building[];
+  addBuildings: (incoming: Building[]) => void;
+  types: Set<BuildingType>;
+  setTypes: React.Dispatch<React.SetStateAction<Set<BuildingType>>>;
+  toggleType: (ty: BuildingType) => void;
+  selectedId: string | null;
+  setSelectedId: (id: string | null) => void;
+  analyzed: Set<string>;
+  toggleAnalyzed: (id: string) => void;
+  markAnalyzed: (id: string) => void;
+  inputs: Record<string, Inputs>;
+  inputsFor: (b: Building) => Inputs;
+  patchInputs: (id: string, patch: Partial<Inputs>) => void;
+  resetAllInputs: () => void;
+  totalMwh: number;
+  avgKwh: number;
+  downloadPdf: (buildingIds?: string[]) => Promise<void>;
+  downloadCsv: (buildingIds?: string[]) => void;
+}
+
+const SolarContext = createContext<SolarContextValue | null>(null);
+
+export function SolarProvider({ children }: { children: ReactNode }) {
+  const [lang, setLang] = useState<Lang>("en");
+  const [cfg, setCfg] = useState<SolarConfig>(DEFAULT_CONFIG);
+  const [liveBuildings, setLiveBuildings] = useState<Building[]>([]);
+  const [types, setTypes] = useState<Set<BuildingType>>(() => new Set(TYPES));
+  const [selectedId, setSelectedId] = useState<string | null>(BUILDINGS[0]?.id ?? null);
+  const [analyzed, setAnalyzed] = useState<Set<string>>(
+    () => new Set([BUILDINGS[0]?.id ?? "", BUILDINGS[1]?.id ?? ""].filter(Boolean)),
+  );
+  const [inputs, setInputs] = useState<Record<string, Inputs>>({});
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PersistedState;
+        if (parsed.lang === "en" || parsed.lang === "mr") setLang(parsed.lang);
+        if (parsed.cfg && typeof parsed.cfg === "object") {
+          setCfg({ ...DEFAULT_CONFIG, ...parsed.cfg });
+        }
+        if (parsed.inputs && typeof parsed.inputs === "object") {
+          setInputs(parsed.inputs);
+        }
+        if (Array.isArray(parsed.analyzed)) {
+          setAnalyzed(new Set(parsed.analyzed));
+        }
+        if (Array.isArray(parsed.liveBuildings)) {
+          setLiveBuildings(parsed.liveBuildings);
+        }
+        if (parsed.selectedId !== undefined) {
+          setSelectedId(parsed.selectedId);
+        }
+      }
+    } catch {
+      // Ignore malformed local storage
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const payload: PersistedState = {
+        lang,
+        cfg,
+        inputs,
+        analyzed: Array.from(analyzed),
+        selectedId,
+        liveBuildings: liveBuildings.slice(0, 60),
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hydrated, lang, cfg, inputs, analyzed, selectedId, liveBuildings]);
+
+  const buildings = useMemo(() => {
+    const byId = new Map<string, Building>();
+    for (const b of BUILDINGS) byId.set(b.id, b);
+    for (const b of liveBuildings) {
+      if (!byId.has(b.id)) byId.set(b.id, b);
+    }
+    return Array.from(byId.values());
+  }, [liveBuildings]);
+
+  const addBuildings = useCallback((incoming: Building[]) => {
+    if (incoming.length === 0) return;
+    setLiveBuildings((prev) => {
+      const existing = new Map(prev.map((b) => [b.id, b]));
+      for (const item of incoming) {
+        if (!BUILDINGS.some((seed) => seed.id === item.id)) {
+          existing.set(item.id, item);
+        }
+      }
+      return Array.from(existing.values()).slice(-60);
+    });
+  }, []);
+
+  const t = STRINGS[lang];
+
+  const inputsFor = useCallback(
+    (b: Building) => inputs[b.id] ?? defaultInputs(b, cfg),
+    [inputs, cfg],
+  );
+
+  const patchInputs = useCallback(
+    (id: string, patch: Partial<Inputs>) => {
+      const b = buildings.find((x) => x.id === id);
+      if (!b) return;
+      setInputs((prev) => {
+        const current = prev[id] ?? defaultInputs(b, cfg);
+        return { ...prev, [id]: { ...current, ...patch } };
+      });
+    },
+    [buildings, cfg],
+  );
+
+  const toggleAnalyzed = useCallback((id: string) => {
+    setAnalyzed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const markAnalyzed = useCallback((id: string) => {
+    setAnalyzed((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
+
+  const toggleType = useCallback((ty: BuildingType) => {
+    setTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(ty)) next.delete(ty);
+      else next.add(ty);
+      return next.size ? next : prev;
+    });
+  }, []);
+
+  const resetCfg = useCallback(() => setCfg(DEFAULT_CONFIG), []);
+  const resetAllInputs = useCallback(() => setInputs({}), []);
+
+  const avgKwh = useMemo(
+    () =>
+      buildings.reduce((s, b) => s + calc(b, defaultInputs(b, cfg), cfg).yearlyKwh, 0) /
+      Math.max(1, buildings.length),
+    [buildings, cfg],
+  );
+
+  const totalMwh = useMemo(
+    () =>
+      buildings
+        .filter((b) => analyzed.has(b.id))
+        .reduce((s, b) => s + calc(b, inputsFor(b), cfg).yearlyKwh, 0) / 1000,
+    [buildings, analyzed, inputsFor, cfg],
+  );
+
+  const downloadPdf = useCallback(
+    async (buildingIds?: string[]) => {
+      const { jsPDF } = await import("jspdf");
+      const doc = new jsPDF();
+      let y = 20;
+      const line = (text: string, size = 11, gap = 7) => {
+        doc.setFontSize(size);
+        doc.text(text, 16, y);
+        y += gap;
+      };
+      const targetBuildings = buildingIds?.length
+        ? buildings.filter((b) => buildingIds.includes(b.id))
+        : buildings.filter((b) => analyzed.has(b.id) || b.id === selectedId);
+
+      const sumMwh =
+        targetBuildings.reduce((s, b) => s + calc(b, inputsFor(b), cfg).yearlyKwh, 0) / 1000;
+
+      line("SunRoof Thane - Rooftop Solar Report", 18, 10);
+      line(
+        `Selected total: ${fmt(sumMwh, 1)} MWh/year (${targetBuildings.length} properties)`,
+        11,
+        12,
+      );
+      targetBuildings.forEach((b) => {
+        const r = calc(b, inputsFor(b), cfg);
+        if (y > 235) {
+          doc.addPage();
+          y = 20;
+        }
+        line(`${b.name} (${b.locality})${b.osmId ? ` [OSM #${b.osmId}]` : ""}`, 13, 7);
+        line(b.address, 9, 6);
+        line(`Roof suitability: ${b.suitability}%   Usable roof area: ${fmt(r.usableArea)} m2`);
+        line(`System size: ${fmt(r.systemKw, 1)} kW   Panels: ${r.panels}`);
+        line(`Yearly generation: ${fmt(r.yearlyKwh)} kWh`);
+        line(`Annual savings: Rs ${fmt(r.annualSavings)}   Payback: ${fmt(r.payback, 1)} years`);
+        line(`Net cost: Rs ${fmt(r.netCost)} (subsidy Rs ${fmt(r.subsidy)})`);
+        line(`CO2 avoided: ${fmt(r.co2)} kg/year   Trees equivalent: ${fmt(r.trees)}`, 11, 12);
+      });
+      line(
+        `Assumptions: ${cfg.irradianceKwhPerKw} kWh/kW/year, performance ratio ${cfg.performanceRatio},`,
+        9,
+        5,
+      );
+      line(
+        `grid factor ${cfg.gridFactor} kg CO2/kWh. Verify against latest official values.`,
+        9,
+        8,
+      );
+      line("Estimates based on OpenStreetMap roof geometry. A site survey is needed.", 10);
+      doc.save("sunroof-thane-report.pdf");
+    },
+    [buildings, analyzed, selectedId, inputsFor, cfg],
+  );
+
+  const downloadCsv = useCallback(
+    (buildingIds?: string[]) => {
+      const targetBuildings = buildingIds?.length
+        ? buildings.filter((b) => buildingIds.includes(b.id))
+        : buildings;
+      const headers = [
+        "ID",
+        "OSM_Way_ID",
+        "Name",
+        "Locality",
+        "Type",
+        "Footprint_m2",
+        "Suitability_%",
+        "System_kW",
+        "Panels",
+        "Yearly_kWh",
+        "Annual_Savings_INR",
+        "Gross_Cost_INR",
+        "Subsidy_INR",
+        "Net_Cost_INR",
+        "Payback_Years",
+        "CO2_Avoided_kg_yr",
+      ];
+      const rows = targetBuildings.map((b) => {
+        const r = calc(b, inputsFor(b), cfg);
+        return [
+          b.id,
+          b.osmId ?? "",
+          `"${b.name.replaceAll('"', '""')}"`,
+          `"${b.locality}"`,
+          b.type,
+          b.footprint,
+          b.suitability,
+          r.systemKw.toFixed(2),
+          r.panels,
+          Math.round(r.yearlyKwh),
+          Math.round(r.annualSavings),
+          Math.round(r.grossCost),
+          Math.round(r.subsidy),
+          Math.round(r.netCost),
+          r.payback.toFixed(2),
+          Math.round(r.co2),
+        ].join(",");
+      });
+      const csv = [headers.join(","), ...rows].join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "sunroof-thane-estimates.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    },
+    [buildings, inputsFor, cfg],
+  );
+
+  const value: SolarContextValue = {
+    lang,
+    setLang,
+    t,
+    cfg,
+    setCfg,
+    resetCfg,
+    buildings,
+    addBuildings,
+    types,
+    setTypes,
+    toggleType,
+    selectedId,
+    setSelectedId,
+    analyzed,
+    toggleAnalyzed,
+    markAnalyzed,
+    inputs,
+    inputsFor,
+    patchInputs,
+    resetAllInputs,
+    totalMwh,
+    avgKwh,
+    downloadPdf,
+    downloadCsv,
+  };
+
+  return <SolarContext.Provider value={value}>{children}</SolarContext.Provider>;
+}
+
+export function useSolar() {
+  const ctx = useContext(SolarContext);
+  if (!ctx) throw new Error("useSolar must be used inside SolarProvider");
+  return ctx;
+}
