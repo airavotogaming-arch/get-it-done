@@ -97,6 +97,8 @@ function DashboardContent() {
   } = useSolar();
 
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
+  const [arrayTab, setArrayTab] = useState<"monthly" | "savings" | "layout" | "math">("monthly");
+  const [step3Tab, setStep3Tab] = useState<"ai" | "emi" | "quote">("ai");
   const [mapType, setMapType] = useState<"satellite" | "roadmap">("satellite");
   const [is3d, setIs3d] = useState(true);
   const [heading, setHeading] = useState(25);
@@ -608,253 +610,224 @@ function DashboardContent() {
           </div>
         )}
 
-        {/* Middle Area: Right Floating Inspector Panel */}
+        {/* Middle Area: Right Floating Step Card (whole card swaps cleanly per step, no scroll) */}
         <div className="flex min-h-0 flex-1 items-start justify-end">
           {res && selected && inp ? (
-            <aside className="glass pointer-events-auto flex w-full flex-col overflow-hidden rounded-2xl p-4 lg:max-h-[calc(100vh-148px)] lg:w-[376px]">
-              {/* Pinned Building Identity Header */}
-              <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border pb-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <Building2 className="size-4 shrink-0 text-primary" />
-                    <h2 className="truncate text-base font-bold">{selected.name}</h2>
-                  </div>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    {lang === "mr" ? selected.localityMr : selected.locality} · {t[selected.type]}
-                    {selected.osmId ? ` · OSM #${selected.osmId}` : ""}
-                  </p>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <BuildingPhotoDialog
-                      building={selected}
-                      result={res}
-                      title={t.photos}
-                      details={t.photoDetails}
-                      close={t.footer}
-                      previous={t.previous}
-                      next={t.next}
-                      loadingLabel={t.photoLoading}
-                      streetViewUnavailableLabel={t.photoStreetViewUnavailable}
-                      streetViewLabel={t.photoViewStreet}
-                      satelliteLabel={t.photoViewSatellite}
-                      fallbackButtonLabel={t.photoOpenStreetViewFallback}
-                      buttonClassName="h-7 px-2.5 text-xs"
-                    />
-                    <Link
-                      to="/buildings/$id"
-                      params={{ id: selected.id }}
-                      className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-accent/60 px-2.5 text-xs font-medium text-primary hover:bg-accent"
-                    >
-                      {t.viewDetails}
-                      <ArrowUpRight className="size-3" />
-                    </Link>
-                  </div>
-                </div>
-                <Button
-                  variant={analyzed.has(selected.id) ? "secondary" : "hero"}
-                  size="sm"
-                  onClick={analyze}
-                  className="h-8 shrink-0 px-2.5 text-xs"
-                >
-                  {analyzed.has(selected.id) ? (
-                    <Check className="size-3.5 text-primary" />
-                  ) : (
-                    <Sun className="size-3.5" />
-                  )}
-                  {analyzed.has(selected.id) ? t.analyzed : t.analyze}
-                </Button>
-              </div>
-
-              {/* Scrollable Inspector Body */}
-              <div className="no-scrollbar mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
-                {/* Clean 4-Row Solar Insights */}
-                <div className="space-y-2 border-b border-border pb-3 text-xs">
-                  <InsightRow
-                    icon={Sun}
-                    label={t.insightSunshine}
-                    value={fmt(sunshineHours)}
-                    accent
-                  />
-                  <InsightRow
-                    icon={Maximize}
-                    label={t.insightRoofArea}
-                    value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)} m²`}
-                  />
-                  <InsightRow
-                    icon={LayoutGrid}
-                    label={t.insightMaxPanels}
-                    value={`${fmt(res.maxPanels)} (${fmt((res.maxPanels * res.panelWatt) / 1000, 1)} kW)`}
-                  />
-                  <InsightRow icon={Leaf} label={t.insightCo2} value={fmt(res.co2)} />
-                </div>
-
-                {/* STEP 0: BUILDING INSIGHTS (Groq AI Sizing + Gauges + Panel fit + Details) */}
-                {step === 0 && (
-                  <div className="space-y-4">
-                    {/* Live Groq AI Roof & Load Sizing Card */}
-                    <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 font-bold text-primary">
-                          {sizingLoadingId === selected.id ? (
-                            <Loader2 className="size-3.5 animate-spin" />
-                          ) : (
-                            <Sparkles className="size-3.5" />
-                          )}
-                          {t.aiSizingTitle}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={sizingLoadingId === selected.id}
-                          onClick={() => void runGroqSizing(selected, true)}
-                          className="rounded-md bg-primary/20 px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/30 disabled:opacity-50"
-                        >
-                          {t.aiSizingRun}
-                        </button>
+            <aside
+              key={step}
+              className="glass pointer-events-auto flex w-full flex-col rounded-2xl p-4 lg:w-[376px]"
+            >
+              {/* STEP 0: BUILDING INSIGHTS */}
+              {step === 0 && (
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2 border-b border-border pb-2.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <Building2 className="size-4 shrink-0 text-primary" />
+                        <h2 className="truncate text-base font-bold">{selected.name}</h2>
                       </div>
-
-                      {sizingLoadingId === selected.id ? (
-                        <p className="mt-1.5 text-[11px] text-muted-foreground">
-                          {t.aiSizingLoading}
-                        </p>
-                      ) : sizing ? (
-                        <div className="mt-2 space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <span className="font-bold text-foreground tabular-nums">
-                              {t.aiSizingApplied}: {sizing.recommendedPanels} × {res.panelWatt}W (
-                              {sizing.recommendedKw.toFixed(1)} kW)
-                            </span>
-                            {res.panels !== res.maxPanels && res.maxPanels > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => patchInputs(selected.id, { panels: res.maxPanels })}
-                                className="text-[11px] font-medium text-primary underline-offset-2 hover:underline"
-                              >
-                                {t.aiSizingMaxRoof} ({res.maxPanels})
-                              </button>
-                            )}
-                          </div>
-                          <p className="text-[11px] leading-relaxed text-muted-foreground">
-                            {sizing.reasoning}
-                          </p>
-                          <div className="grid grid-cols-1 gap-1 pt-0.5 text-[10px] text-muted-foreground">
-                            <div>
-                              <span className="font-semibold text-foreground/80">
-                                {t.aiSizingObstacles}:
-                              </span>{" "}
-                              {sizing.obstaclesNote}
-                            </div>
-                            <div>
-                              <span className="font-semibold text-foreground/80">
-                                {t.aiSizingDemand}:
-                              </span>{" "}
-                              {sizing.loadProfile} (₹{fmt(sizing.estimatedMonthlyBillInr)}/mo)
-                            </div>
-                          </div>
-                        </div>
-                      ) : sizingError ? (
-                        <p className="mt-1.5 text-[11px] text-warning">{sizingError}</p>
-                      ) : null}
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {lang === "mr" ? selected.localityMr : selected.locality} ·{" "}
+                        {t[selected.type]}
+                        {selected.osmId ? ` · OSM #${selected.osmId}` : ""}
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <BuildingPhotoDialog
+                          building={selected}
+                          result={res}
+                          title={t.photos}
+                          details={t.photoDetails}
+                          close={t.footer}
+                          previous={t.previous}
+                          next={t.next}
+                          loadingLabel={t.photoLoading}
+                          streetViewUnavailableLabel={t.photoStreetViewUnavailable}
+                          streetViewLabel={t.photoViewStreet}
+                          satelliteLabel={t.photoViewSatellite}
+                          fallbackButtonLabel={t.photoOpenStreetViewFallback}
+                          buttonClassName="h-7 px-2.5 text-xs"
+                        />
+                        <Link
+                          to="/buildings/$id"
+                          params={{ id: selected.id }}
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-accent/60 px-2.5 text-xs font-medium text-primary hover:bg-accent"
+                        >
+                          {t.viewDetails}
+                          <ArrowUpRight className="size-3" />
+                        </Link>
+                      </div>
                     </div>
-
-                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
-                      <span>{t.showPanelsOnRoof}</span>
-                      <Switch checked={showPanels} onCheckedChange={setShowPanels} />
-                    </label>
-
-                    {/* Dual Circular Gauges */}
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <GaugeCard
-                        title={t.panelCountGauge}
-                        pct={res.maxPanels > 0 ? (res.panels / res.maxPanels) * 100 : 0}
-                        value={`${res.panels}/${res.maxPanels}`}
-                        icon={LayoutGrid}
-                        tone="lime"
-                      />
-                      <GaugeCard
-                        title={t.energyOutputGauge}
-                        pct={Math.min(100, res.billCover * 100)}
-                        value={`${fmt(res.yearlyKwh)} kWh`}
-                        icon={Zap}
-                        tone="emerald"
-                      />
-                    </div>
-
-                    <Control
-                      label={t.panelCount}
-                      value={`${res.panels} (${res.systemKw.toFixed(1)} kW)`}
+                    <Button
+                      variant={analyzed.has(selected.id) ? "secondary" : "hero"}
+                      size="sm"
+                      onClick={analyze}
+                      className="h-8 shrink-0 px-2.5 text-xs"
                     >
-                      <Slider
-                        min={1}
-                        max={Math.max(1, res.maxPanels)}
-                        step={1}
-                        value={[Math.min(Math.max(1, res.panels), Math.max(1, res.maxPanels))]}
-                        onValueChange={([v]) => patchInputs(selected.id, { panels: v ?? null })}
-                      />
-                    </Control>
+                      {analyzed.has(selected.id) ? (
+                        <Check className="size-3.5 text-primary" />
+                      ) : (
+                        <Sun className="size-3.5" />
+                      )}
+                      {analyzed.has(selected.id) ? t.analyzed : t.analyze}
+                    </Button>
+                  </div>
 
-                    <Control label={t.roofPct} value={`${inp.roofPct}%`}>
-                      <Slider
-                        min={10}
-                        max={90}
-                        step={5}
-                        value={[inp.roofPct]}
-                        onValueChange={([v]) =>
-                          patchInputs(selected.id, { roofPct: v ?? inp.roofPct, panels: null })
-                        }
-                      />
-                    </Control>
+                  <div className="space-y-1.5 border-b border-border pb-2.5 text-xs">
+                    <InsightRow
+                      icon={Sun}
+                      label={t.insightSunshine}
+                      value={fmt(sunshineHours)}
+                      accent
+                    />
+                    <InsightRow
+                      icon={Maximize}
+                      label={t.insightRoofArea}
+                      value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)} m²`}
+                    />
+                    <InsightRow
+                      icon={LayoutGrid}
+                      label={t.insightMaxPanels}
+                      value={`${fmt(res.maxPanels)} (${fmt((res.maxPanels * res.panelWatt) / 1000, 1)} kW)`}
+                    />
+                    <InsightRow icon={Leaf} label={t.insightCo2} value={fmt(res.co2)} />
+                  </div>
 
-                    <BuildingDetailsCard
-                      building={selected}
-                      result={res}
-                      className="border-border/70 bg-background/40"
-                      labels={{
-                        details: t.details,
-                        floors: t.floors,
-                        height: t.height,
-                        roof: t.roofType,
-                        confidence: t.confidence,
-                        shading: t.shading,
-                        dataQuality: t.dataQuality,
-                        osm: "OSM ID",
-                      }}
+                  <div className="rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-primary">
+                        {sizingLoadingId === selected.id ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="size-3.5" />
+                        )}
+                        {t.aiSizingTitle}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={sizingLoadingId === selected.id}
+                        onClick={() => void runGroqSizing(selected, true)}
+                        className="rounded-md bg-primary/20 px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/30 disabled:opacity-50"
+                      >
+                        {t.aiSizingRun}
+                      </button>
+                    </div>
+                    {sizingLoadingId === selected.id ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">{t.aiSizingLoading}</p>
+                    ) : sizing ? (
+                      <div className="mt-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="font-bold text-foreground tabular-nums">
+                            {t.aiSizingApplied}: {sizing.recommendedPanels} × {res.panelWatt}W (
+                            {sizing.recommendedKw.toFixed(1)} kW)
+                          </span>
+                          {res.panels !== res.maxPanels && res.maxPanels > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => patchInputs(selected.id, { panels: res.maxPanels })}
+                              className="text-[11px] font-medium text-primary underline-offset-2 hover:underline"
+                            >
+                              {t.aiSizingMaxRoof} ({res.maxPanels})
+                            </button>
+                          )}
+                        </div>
+                        <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                          {sizing.reasoning}
+                        </p>
+                      </div>
+                    ) : sizingError ? (
+                      <p className="mt-1 text-[11px] text-warning">{sizingError}</p>
+                    ) : null}
+                  </div>
+
+                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                    <span>{t.showPanelsOnRoof}</span>
+                    <Switch checked={showPanels} onCheckedChange={setShowPanels} />
+                  </label>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <GaugeCard
+                      title={t.panelCountGauge}
+                      pct={res.maxPanels > 0 ? (res.panels / res.maxPanels) * 100 : 0}
+                      value={`${res.panels}/${res.maxPanels}`}
+                      icon={LayoutGrid}
+                      tone="lime"
+                    />
+                    <GaugeCard
+                      title={t.energyOutputGauge}
+                      pct={Math.min(100, res.billCover * 100)}
+                      value={`${fmt(res.yearlyKwh)} kWh`}
+                      icon={Zap}
+                      tone="emerald"
                     />
                   </div>
-                )}
 
-                {/* STEP 1: DATA LAYERS (Mask Roof + Solar Flux month scrubber + Orientation/Tilt) */}
-                {step === 1 && (
-                  <div className="space-y-4">
+                  <Control
+                    label={t.panelCount}
+                    value={`${res.panels} (${res.systemKw.toFixed(1)} kW)`}
+                  >
+                    <Slider
+                      min={1}
+                      max={Math.max(1, res.maxPanels)}
+                      step={1}
+                      value={[Math.min(Math.max(1, res.panels), Math.max(1, res.maxPanels))]}
+                      onValueChange={([v]) => patchInputs(selected.id, { panels: v ?? null })}
+                    />
+                  </Control>
+                </div>
+              )}
+
+              {/* STEP 1: DATA LAYERS */}
+              {step === 1 && (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Layers className="size-4 text-primary" />
+                      <h2 className="text-sm font-bold tracking-wide text-primary">
+                        {t.stepLayers}
+                      </h2>
+                    </div>
+                    <span className="max-w-[175px] truncate rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {selected.name}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2.5">
                     <label className="flex items-center justify-between gap-3 text-sm font-medium">
                       <span>{t.maskRoofToggle}</span>
                       <Switch checked={showMask} onCheckedChange={setShowMask} />
                     </label>
-
                     <label className="flex items-center justify-between gap-3 text-sm font-medium">
                       <span>{t.layerFlux}</span>
                       <Switch checked={showFlux} onCheckedChange={setShowFlux} />
                     </label>
+                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                      <span>{t.layer3d}</span>
+                      <Switch checked={is3d} onCheckedChange={setIs3d} />
+                    </label>
+                  </div>
 
-                    <div className="rounded-xl border border-border bg-background/45 p-3">
-                      <Control
-                        label={t.solarFluxLabel}
-                        value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} kWh`}
-                      >
-                        <Slider
-                          min={0}
-                          max={11}
-                          step={1}
-                          value={[fluxMonth]}
-                          onValueChange={([v]) => setFluxMonth(v ?? 2)}
-                        />
-                      </Control>
-                      <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
-                        <span>{monthLabels[0]}</span>
-                        <span>{monthLabels[4]}</span>
-                        <span>{monthLabels[6]}</span>
-                        <span>{monthLabels[11]}</span>
-                      </div>
+                  <div className="rounded-xl border border-border bg-background/45 p-3">
+                    <Control
+                      label={t.solarFluxLabel}
+                      value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} kWh`}
+                    >
+                      <Slider
+                        min={0}
+                        max={11}
+                        step={1}
+                        value={[fluxMonth]}
+                        onValueChange={([v]) => setFluxMonth(v ?? 2)}
+                      />
+                    </Control>
+                    <div className="mt-1.5 flex justify-between text-[10px] text-muted-foreground">
+                      <span>{monthLabels[0]}</span>
+                      <span>{monthLabels[4]}</span>
+                      <span>{monthLabels[6]}</span>
+                      <span>{monthLabels[11]}</span>
                     </div>
+                  </div>
 
+                  <div className="grid grid-cols-2 gap-3">
                     <Control
                       label={t.orientation}
                       value={
@@ -872,7 +845,7 @@ function DashboardContent() {
                             orientation: e.target.value as "south" | "east-west" | "north",
                           })
                         }
-                        className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                        className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs"
                       >
                         <option value="south">{t.south}</option>
                         <option value="east-west">{t.eastWest}</option>
@@ -881,41 +854,87 @@ function DashboardContent() {
                     </Control>
 
                     <Control label={t.tilt} value={`${inp.roofTilt ?? 20}°`}>
-                      <Slider
-                        min={0}
-                        max={45}
-                        step={1}
-                        value={[inp.roofTilt ?? 20]}
-                        onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
-                      />
-                    </Control>
-
-                    <div className="rounded-xl border border-border bg-background/45 p-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-foreground">{t.gridFitLabel}</span>
-                        <span className="font-bold text-primary tabular-nums">
-                          {panelFit?.fittedCount ?? res.panels} ({panelFit?.rows ?? 0}×
-                          {panelFit?.cols ?? 0})
-                        </span>
+                      <div className="pt-2">
+                        <Slider
+                          min={0}
+                          max={45}
+                          step={1}
+                          value={[inp.roofTilt ?? 20]}
+                          onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
+                        />
                       </div>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        {t.roofAxisLabel}: {panelFit?.roofAxisDeg ?? 0}° · {t.panelSpecLabel}
-                      </p>
-                    </div>
+                    </Control>
                   </div>
-                )}
 
-                {/* STEP 2: CREATE SOLAR ARRAY (Sizing, Savings, Charts & Panel Layout) */}
-                {step === 2 && (
-                  <div className="space-y-4">
-                    <Control label={t.bill} value={`₹${fmt(inp.bill)}`}>
-                      <Slider
-                        min={500}
-                        max={Math.max(selected.bill * 2, 10000)}
-                        step={selected.bill > 20000 ? 1000 : 100}
-                        value={[inp.bill]}
-                        onValueChange={([v]) => patchInputs(selected.id, { bill: v ?? inp.bill })}
-                      />
+                  <div className="rounded-xl border border-border bg-background/45 px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">{t.gridFitLabel}</span>
+                      <span className="font-bold text-primary tabular-nums">
+                        {panelFit?.fittedCount ?? res.panels} ({panelFit?.rows ?? 0}×
+                        {panelFit?.cols ?? 0})
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {t.roofAxisLabel}: {panelFit?.roofAxisDeg ?? 0}° · {t.panelSpecLabel}
+                    </p>
+                  </div>
+
+                  <BuildingDetailsCard
+                    building={selected}
+                    result={res}
+                    className="border-border/70 bg-background/40 p-3"
+                    labels={{
+                      details: t.details,
+                      floors: t.floors,
+                      height: t.height,
+                      roof: t.roofType,
+                      confidence: t.confidence,
+                      shading: t.shading,
+                      dataQuality: t.dataQuality,
+                      osm: "OSM ID",
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* STEP 2: CREATE SOLAR ARRAY */}
+              {step === 2 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <LayoutGrid className="size-4 text-primary" />
+                      <h2 className="text-sm font-bold tracking-wide text-primary">
+                        {t.stepArray}
+                      </h2>
+                    </div>
+                    <span className="max-w-[165px] truncate rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                      {selected.name} · {res.systemKw.toFixed(1)} kW
+                    </span>
+                  </div>
+
+                  <Control label={t.bill} value={`₹${fmt(inp.bill)}`}>
+                    <Slider
+                      min={500}
+                      max={Math.max(selected.bill * 2, 10000)}
+                      step={selected.bill > 20000 ? 1000 : 100}
+                      value={[inp.bill]}
+                      onValueChange={([v]) => patchInputs(selected.id, { bill: v ?? inp.bill })}
+                    />
+                  </Control>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <Control label={t.roofPct} value={`${inp.roofPct}%`}>
+                      <div className="pt-2">
+                        <Slider
+                          min={10}
+                          max={90}
+                          step={5}
+                          value={[inp.roofPct]}
+                          onValueChange={([v]) =>
+                            patchInputs(selected.id, { roofPct: v ?? inp.roofPct, panels: null })
+                          }
+                        />
+                      </div>
                     </Control>
 
                     <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
@@ -927,7 +946,7 @@ function DashboardContent() {
                             panels: null,
                           })
                         }
-                        className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                        className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs"
                       >
                         {PANEL_WATT_OPTIONS.map((watt) => (
                           <option key={watt} value={watt}>
@@ -936,49 +955,46 @@ function DashboardContent() {
                         ))}
                       </select>
                     </Control>
+                  </div>
 
-                    <div className="space-y-2.5">
-                      <label className="flex items-center justify-between gap-3 text-sm">
-                        <span>
-                          {t.subsidy}
-                          <span className="ml-2 text-xs text-muted-foreground tabular-nums">
-                            −₹{fmt(res.subsidy)}
-                          </span>
-                        </span>
-                        <Switch
-                          checked={inp.subsidy}
-                          onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
-                        />
-                      </label>
-                      <label className="flex items-center justify-between gap-3 text-sm">
-                        <span>{t.netMetering}</span>
-                        <Switch
-                          checked={inp.netMetering ?? cfg.netMeteringDefault}
-                          onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
-                        />
-                      </label>
-                    </div>
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <label className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/40 px-2.5 py-1.5">
+                      <span className="truncate">{t.subsidy}</span>
+                      <Switch
+                        checked={inp.subsidy}
+                        onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/40 px-2.5 py-1.5">
+                      <span className="truncate">{t.netMetering}</span>
+                      <Switch
+                        checked={inp.netMetering ?? cfg.netMeteringDefault}
+                        onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
+                      />
+                    </label>
+                  </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <Stat
-                        icon={Wallet}
-                        label={t.annualSavings}
-                        value={`₹${fmt(res.annualSavings)}`}
-                      />
-                      <Stat
-                        icon={Clock}
-                        label={t.payback}
-                        value={`${fmt(res.payback, 1)} ${t.years}`}
-                      />
-                      <Stat icon={PiggyBank} label={t.netCost} value={`₹${fmt(res.netCost)}`} />
-                      <Stat
-                        icon={TrendingUp}
-                        label={t.net25}
-                        value={`₹${fmt(res.cumulative[25] ?? 0)}`}
-                      />
-                    </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Stat
+                      icon={Wallet}
+                      label={t.annualSavings}
+                      value={`₹${fmt(res.annualSavings)}`}
+                    />
+                    <Stat
+                      icon={Clock}
+                      label={t.payback}
+                      value={`${fmt(res.payback, 1)} ${t.years}`}
+                    />
+                    <Stat icon={PiggyBank} label={t.netCost} value={`₹${fmt(res.netCost)}`} />
+                    <Stat
+                      icon={TrendingUp}
+                      label={t.net25}
+                      value={`₹${fmt(res.cumulative[25] ?? 0)}`}
+                    />
+                  </div>
 
-                    <div className="flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-accent px-3 py-1.5 text-xs">
+                    <div className="flex items-center gap-2">
                       <BarChart3
                         className={cn(
                           "size-4",
@@ -990,86 +1006,183 @@ function DashboardContent() {
                       </span>
                       <span className="text-muted-foreground">{t.billCover}</span>
                     </div>
-
-                    {res.oversized && (
-                      <p className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                        {t.oversizedWarning}
-                      </p>
+                    {res.subsidy > 0 && (
+                      <span className="text-[11px] font-semibold text-primary tabular-nums">
+                        −₹{fmt(res.subsidy)}
+                      </span>
                     )}
-
-                    <div className="rounded-xl border border-border bg-background/45 p-3">
-                      <div className="mb-2 text-xs font-semibold text-muted-foreground">
-                        {t.monthlyGeneration}
-                      </div>
-                      <div className="h-28">
-                        <MonthlyBars values={res.monthly} labels={monthLabels} />
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-border bg-background/45 p-3">
-                      <div className="mb-1 text-xs font-semibold text-muted-foreground">
-                        {t.savings25}
-                      </div>
-                      <div className="h-32">
-                        <SavingsArea
-                          values={res.cumulative}
-                          breakEven={res.breakEvenYear}
-                          label={breakLabel}
-                        />
-                      </div>
-                    </div>
-
-                    <PanelLayoutPreview
-                      count={res.panels}
-                      label={t.panelLayout}
-                      className="border-border/70 bg-background/40"
-                    />
-
-                    <details className="rounded-xl border border-border bg-background/40 p-3 text-xs">
-                      <summary className="cursor-pointer font-semibold text-primary">
-                        {t.howCalculated}
-                      </summary>
-                      <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
-                        <li>
-                          {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² ×{" "}
-                          {res.usablePercent}%
-                        </li>
-                        <li>
-                          {t.assumptionPanel}: {res.panelWatt} W, ~{res.effectivePitchM2} m²/panel
-                        </li>
-                        <li>
-                          {t.assumptionSun}: {fmt(res.effectiveIrradiance)} ×{" "}
-                          {res.effectivePr.toFixed(2)} PR × {res.orientationFactor} orient
-                        </li>
-                        <li>
-                          {t.assumptionTariff}: ₹{res.tariff}/kWh
-                        </li>
-                      </ul>
-                    </details>
                   </div>
-                )}
 
-                {/* STEP 3: AI ADVISOR, EMI & INSTALLER QUOTES */}
-                {step === 3 && (
-                  <div className="space-y-4">
+                  {res.oversized && (
+                    <p className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+                      {t.oversizedWarning}
+                    </p>
+                  )}
+
+                  {/* Compact Tabbed Chart / Panel Grid / Formula Box (Zero Scroll) */}
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-4 gap-1 rounded-xl border border-border bg-background/50 p-1 text-[11px] font-semibold">
+                      {(
+                        [
+                          ["monthly", t.tabMonthly],
+                          ["savings", t.tabSavings],
+                          ["layout", t.tabLayout],
+                          ["math", t.tabMath],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => setArrayTab(id)}
+                          className={cn(
+                            "rounded-lg px-2 py-1 transition-colors",
+                            arrayTab === id
+                              ? "bg-primary text-primary-foreground"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {arrayTab === "monthly" && (
+                      <div className="rounded-xl border border-border bg-background/45 p-2.5">
+                        <div className="h-28">
+                          <MonthlyBars values={res.monthly} labels={monthLabels} />
+                        </div>
+                      </div>
+                    )}
+                    {arrayTab === "savings" && (
+                      <div className="rounded-xl border border-border bg-background/45 p-2.5">
+                        <div className="h-28">
+                          <SavingsArea
+                            values={res.cumulative}
+                            breakEven={res.breakEvenYear}
+                            label={breakLabel}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    {arrayTab === "layout" && (
+                      <PanelLayoutPreview
+                        count={res.panels}
+                        label={t.panelLayout}
+                        className="border-border/70 bg-background/40 p-3"
+                      />
+                    )}
+                    {arrayTab === "math" && (
+                      <div className="rounded-xl border border-border bg-background/45 p-3 text-xs">
+                        <div className="mb-1.5 font-semibold text-primary">{t.howCalculated}</div>
+                        <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted-foreground">
+                          <li>
+                            {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² ×{" "}
+                            {res.usablePercent}%
+                          </li>
+                          <li>
+                            {t.assumptionPanel}: {res.panelWatt} W, ~{res.effectivePitchM2} m²/panel
+                          </li>
+                          <li>
+                            {t.assumptionSun}: {fmt(res.effectiveIrradiance)} ×{" "}
+                            {res.effectivePr.toFixed(2)} PR × {res.orientationFactor} orient
+                          </li>
+                          <li>
+                            {t.assumptionTariff}: ₹{res.tariff}/kWh
+                          </li>
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 3: AI ADVISOR, EMI & INSTALLER QUOTES */}
+              {step === 3 && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="size-4 text-primary" />
+                      <h2 className="text-sm font-bold tracking-wide text-primary">
+                        {t.stepAiQuotes}
+                      </h2>
+                    </div>
+                    <span className="max-w-[160px] truncate rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                      {selected.name}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-background/50 p-1 text-xs font-semibold">
+                    {(
+                      [
+                        ["ai", t.tabAi],
+                        ["emi", t.tabEmi],
+                        ["quote", t.tabQuotes],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setStep3Tab(id)}
+                        className={cn(
+                          "rounded-lg px-2 py-1.5 transition-colors",
+                          step3Tab === id
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {step3Tab === "ai" && (
                     <SolarAdvisor
                       building={selected}
                       inputs={inp}
                       result={res}
                       panelFit={panelFit}
                       variant="card"
+                      compact
                       className="border-border/70 bg-background/45 p-3.5"
                     />
-                    <EmiCalculator
-                      principal={res.netCost}
-                      savings={res.annualSavings / 12}
-                      title={t.emiTitle}
-                      rateLabel={t.interestRate}
-                      monthsLabel={t.loanMonths}
-                      emiLabel={t.monthlyEmi}
-                      compareLabel={t.monthlySavings}
-                      className="border-border/70 bg-background/40"
-                    />
+                  )}
+
+                  {step3Tab === "emi" && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-background/45 p-2.5 text-xs">
+                        <div>
+                          <span className="block text-[10px] text-muted-foreground">
+                            {t.grossCost}
+                          </span>
+                          <b className="tabular-nums">₹{fmt(res.grossCost)}</b>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-muted-foreground">
+                            {t.subsidyAmount}
+                          </span>
+                          <b className="tabular-nums text-primary">−₹{fmt(res.subsidy)}</b>
+                        </div>
+                        <div>
+                          <span className="block text-[10px] text-muted-foreground">
+                            {t.netCost}
+                          </span>
+                          <b className="tabular-nums">₹{fmt(res.netCost)}</b>
+                        </div>
+                      </div>
+                      <EmiCalculator
+                        principal={res.netCost}
+                        savings={res.annualSavings / 12}
+                        title={t.emiTitle}
+                        rateLabel={t.interestRate}
+                        monthsLabel={t.loanMonths}
+                        emiLabel={t.monthlyEmi}
+                        compareLabel={t.monthlySavings}
+                        className="border-border/70 bg-background/40"
+                      />
+                    </div>
+                  )}
+
+                  {step3Tab === "quote" && (
                     <InstallerQuoteForm
                       building={selected}
                       title={t.installerQuotes}
@@ -1081,9 +1194,9 @@ function DashboardContent() {
                       successLabel={t.quoteSuccess}
                       className="border-border/70 bg-background/40"
                     />
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </aside>
           ) : (
             <div className="glass pointer-events-auto rounded-2xl p-4 text-sm text-muted-foreground">
@@ -1114,8 +1227,19 @@ function DashboardContent() {
           )}
 
           <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            {/* Spacer for balance on desktop */}
-            <div className="hidden w-44 lg:block" />
+            {/* Bottom-Left Solar Heat Scale Legend */}
+            <div className="hidden lg:flex lg:w-44 lg:items-center">
+              {showFlux && (
+                <div className="glass pointer-events-auto flex items-center gap-2 rounded-full px-3 py-1.5 text-[10px] font-semibold">
+                  <span className="text-violet-300">{t.heatLow}</span>
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-16 rounded-full bg-gradient-to-r from-violet-600 via-orange-500 to-yellow-300"
+                  />
+                  <span className="text-yellow-300">{t.heatHigh}</span>
+                </div>
+              )}
+            </div>
 
             {/* Center Back / Next Guided Pill */}
             <div className="glass pointer-events-auto mx-auto flex h-12 items-center gap-2 rounded-full border-primary/40 px-2 shadow-xl">

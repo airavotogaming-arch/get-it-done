@@ -24,6 +24,7 @@ interface AiAdvisorProps {
   inputs: Inputs;
   result: Result;
   lang: Lang;
+  mode?: "full" | "market";
 }
 
 interface ChatMessage {
@@ -31,7 +32,7 @@ interface ChatMessage {
   content: string;
 }
 
-export function AiAdvisor({ building, inputs, result, lang }: AiAdvisorProps) {
+export function AiAdvisor({ building, inputs, result, lang, mode = "full" }: AiAdvisorProps) {
   const text = STRINGS[lang];
   const panelBudget = estimatePanelOnlyBudget(result.systemKw);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -333,7 +334,7 @@ export function AiAdvisor({ building, inputs, result, lang }: AiAdvisorProps) {
           </div>
         )}
 
-        {messages.length === 0 && (
+        {mode === "full" && messages.length === 0 && (
           <div className="flex flex-wrap gap-2">
             {text.advisorPrompts.map((prompt) => (
               <Button
@@ -360,40 +361,44 @@ export function AiAdvisor({ building, inputs, result, lang }: AiAdvisorProps) {
           </p>
         )}
 
-        <form onSubmit={onSubmit} className="flex items-end gap-2">
-          <label htmlFor="sunroof-ai-question" className="sr-only">
-            {text.advisorPlaceholder}
-          </label>
-          <textarea
-            id="sunroof-ai-question"
-            value={question}
-            onChange={(event) => setQuestion(event.target.value.slice(0, 1_200))}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
-                event.preventDefault();
-                void sendQuestion(question);
-              }
-            }}
-            placeholder={text.advisorPlaceholder}
-            rows={2}
-            maxLength={1_200}
-            disabled={loading}
-            className="min-h-11 flex-1 resize-y rounded-lg border border-input bg-background px-3 py-2.5 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-          />
-          <Button
-            type="submit"
-            disabled={loading || !question.trim()}
-            aria-label={text.advisorSend}
-          >
-            {loading ? (
-              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <Send className="size-4" aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline">{text.advisorSend}</span>
-          </Button>
-        </form>
-        <p className="text-xs leading-relaxed text-muted-foreground">{text.advisorPrivacy}</p>
+        {mode === "full" && (
+          <>
+            <form onSubmit={onSubmit} className="flex items-end gap-2">
+              <label htmlFor="sunroof-ai-question" className="sr-only">
+                {text.advisorPlaceholder}
+              </label>
+              <textarea
+                id="sunroof-ai-question"
+                value={question}
+                onChange={(event) => setQuestion(event.target.value.slice(0, 1_200))}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void sendQuestion(question);
+                  }
+                }}
+                placeholder={text.advisorPlaceholder}
+                rows={2}
+                maxLength={1_200}
+                disabled={loading}
+                className="min-h-11 flex-1 resize-y rounded-lg border border-input bg-background px-3 py-2.5 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+              />
+              <Button
+                type="submit"
+                disabled={loading || !question.trim()}
+                aria-label={text.advisorSend}
+              >
+                {loading ? (
+                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Send className="size-4" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">{text.advisorSend}</span>
+              </Button>
+            </form>
+            <p className="text-xs leading-relaxed text-muted-foreground">{text.advisorPrivacy}</p>
+          </>
+        )}
       </div>
     </section>
   );

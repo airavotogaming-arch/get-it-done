@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
@@ -13,16 +15,41 @@ const leadSchema = z.object({
   buildingName: z.string().trim().min(1),
 });
 
-export type InstallerLead = z.infer<typeof leadSchema> & { createdAt: string };
-const leads: InstallerLead[] = [];
+export type InstallerLead = z.infer<typeof leadSchema> & {
+  leadId: string;
+  createdAt: string;
+};
 
-/** Backend capture endpoint. Replace the process-local store with Postgres/CRM wiring in production. */
+const memoryLeads: InstallerLead[] = [];
+const LEADS_FILE = path.resolve(process.cwd(), ".data", "leads.json");
+
+async function persistLead(lead: InstallerLead): Promise<void> {
+  memoryLeads.push(lead);
+  try {
+    await fs.mkdir(path.dirname(LEADS_FILE), { recursive: true });
+    let existing: InstallerLead[] = [];
+    try {
+      const raw = await fs.readFile(LEADS_FILE, "utf8");
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) existing = parsed as InstallerLead[];
+    } catch {
+      existing = [];
+    }
+    existing.push(lead);
+    await fs.writeFile(LEADS_FILE, JSON.stringify(existing.slice(-500), null, 2), "utf8");
+  } catch {
+    // Graceful fallback to process memory if container disk is read-only
+  }
+}
+
 export const submitInstallerLead = createServerFn({ method: "POST" })
-  .inputValidator(leadSchema)
-  .handler(({ data }) => {
-    const lead = { ...data, createdAt: new Date().toISOString() };
-    leads.push(lead);
-    return { ok: true, leadId: `${lead.buildingId}-${leads.length}` };
+  .validator(leadSchema)
+  .handler(async ({ data }) => {
+    const createdAt = new Date().toISOString();
+    const leadId = `${data.buildingId}-${Date.now().toString(36)}`;
+    const lead: InstallerLead = { ...data, leadId, createdAt };
+    await persistLead(lead);
+    return { ok: true, leadId };
   });
 
 export function validateInstallerLead(input: unknown) {

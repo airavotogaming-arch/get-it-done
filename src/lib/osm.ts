@@ -205,7 +205,7 @@ function pointInPolygon(lat: number, lng: number, poly: [number, number][]): boo
 }
 
 export const searchOsmBuildings = createServerFn({ method: "GET" })
-  .inputValidator(
+  .validator(
     z.object({
       query: z.string().trim().min(2).max(120),
     }),
@@ -308,7 +308,7 @@ export const searchOsmBuildings = createServerFn({ method: "GET" })
   });
 
 export const fetchOsmBuildingsInBounds = createServerFn({ method: "GET" })
-  .inputValidator(
+  .validator(
     z.object({
       south: z.number().min(THANE_BOUNDS.south).max(THANE_BOUNDS.north),
       west: z.number().min(THANE_BOUNDS.west).max(THANE_BOUNDS.east),
@@ -350,7 +350,7 @@ export const fetchOsmBuildingsInBounds = createServerFn({ method: "GET" })
   });
 
 export const lookupOsmBuildingAtPoint = createServerFn({ method: "GET" })
-  .inputValidator(
+  .validator(
     z.object({
       lat: z.number().min(THANE_BOUNDS.south).max(THANE_BOUNDS.north),
       lng: z.number().min(THANE_BOUNDS.west).max(THANE_BOUNDS.east),

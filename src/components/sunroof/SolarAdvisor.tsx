@@ -24,6 +24,7 @@ interface SolarAdvisorProps {
   result: Result | null;
   panelFit?: RoofPanelFit | null | undefined;
   variant?: "glass" | "card" | undefined;
+  compact?: boolean | undefined;
   onClose?: (() => void) | undefined;
   className?: string | undefined;
 }
@@ -34,6 +35,7 @@ export function SolarAdvisor({
   result,
   panelFit,
   variant = "glass",
+  compact = false,
   onClose,
   className,
 }: SolarAdvisorProps) {
@@ -61,6 +63,7 @@ export function SolarAdvisor({
       monthlyBillInr: inputs.bill,
       systemKw: result.systemKw,
       panels: result.panels,
+      panelWatt: result.panelWatt,
       fittedPanels: panelFit?.fittedCount,
       roofAxisDeg: panelFit?.roofAxisDeg,
       yearlyKwh: result.yearlyKwh,
@@ -117,6 +120,7 @@ export function SolarAdvisor({
         monthlyBillInr: inputs.bill,
         systemKw: result.systemKw,
         panels: result.panels,
+        panelWatt: result.panelWatt,
         fittedPanels: panelFit?.fittedCount ?? result.panels,
         roofAxisDeg: panelFit?.roofAxisDeg ?? 0,
         tariffInrPerKwh: result.tariff,
@@ -332,7 +336,10 @@ export function SolarAdvisor({
       ) : (
         <div
           ref={scrollRef}
-          className="no-scrollbar mt-3 flex max-h-64 flex-col gap-2.5 overflow-y-auto pr-0.5"
+          className={cn(
+            "no-scrollbar mt-3 flex flex-col gap-2.5 overflow-y-auto pr-0.5",
+            compact ? "max-h-36" : "max-h-64",
+          )}
         >
           {messages.map((m) => (
             <div

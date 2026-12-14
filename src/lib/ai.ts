@@ -11,6 +11,7 @@ export interface SolarAdvisorContext {
   monthlyBillInr: number;
   systemKw: number;
   panels: number;
+  panelWatt?: number | undefined;
   fittedPanels?: number | undefined;
   roofAxisDeg?: number | undefined;
   yearlyKwh: number;
@@ -133,6 +134,7 @@ export async function fetchSolarResearch(
     monthlyBillInr: number;
     systemKw: number;
     panels: number;
+    panelWatt?: number | undefined;
     fittedPanels: number;
     roofAxisDeg: number;
     tariffInrPerKwh: number;

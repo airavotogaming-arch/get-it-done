@@ -24,6 +24,7 @@ const AdvisorContextSchema = z
     monthlyBillInr: z.number().nonnegative(),
     systemKw: z.number().nonnegative(),
     panels: z.number().int().nonnegative(),
+    panelWatt: z.number().int().min(300).max(700).optional(),
     fittedPanels: z.number().int().nonnegative().optional(),
     roofAxisDeg: z.number().min(0).max(360).optional(),
     yearlyKwh: z.number().nonnegative(),
@@ -76,6 +77,7 @@ const ResearchRequestSchema = z.object({
   monthlyBillInr: z.number().nonnegative(),
   systemKw: z.number().nonnegative(),
   panels: z.number().int().nonnegative(),
+  panelWatt: z.number().int().min(300).max(700).optional(),
   fittedPanels: z.number().int().nonnegative(),
   roofAxisDeg: z.number().min(0).max(360),
   tariffInrPerKwh: z.number().nonnegative(),
@@ -177,7 +179,7 @@ function buildAdvisorSystemPrompt(
         `Active property metrics in SunRoof Thane:`,
         `- Building: ${context.buildingName} (${context.locality}, ${context.buildingType})`,
         `- Roof footprint: ${Math.round(context.footprintM2)} m² | Usable roof (${Math.round(context.usablePct)}%): ${Math.round(context.usableAreaM2)} m² | Suitability: ${Math.round(context.suitabilityPct)}%`,
-        `- Geometric panel fit: ${context.panels} panels (540W, 2.28m×1.13m each${context.fittedPanels !== undefined ? `, ${context.fittedPanels} physically placed inside polygon` : ""}${context.roofAxisDeg !== undefined ? `, roof axis ${context.roofAxisDeg}°` : ""})`,
+        `- Geometric panel fit: ${context.panels} panels (${context.panelWatt ?? 550}W, 2.28m×1.13m each${context.fittedPanels !== undefined ? `, ${context.fittedPanels} physically placed inside polygon` : ""}${context.roofAxisDeg !== undefined ? `, roof axis ${context.roofAxisDeg}°` : ""})`,
         `- System size: ${context.systemKw.toFixed(1)} kW${context.recommendedInverterKw ? ` | Suggested inverter: ${context.recommendedInverterKw} kVA` : ""}`,
         `- Irradiance source: ${context.isCalibrated ? `Measured Open-Meteo ${context.yearLabel ?? "2025"} solar archive (${Math.round(context.effectiveIrradiance ?? 1830)} kWh/m²/yr, PR ${(context.effectivePr ?? 0.76).toFixed(2)}${context.sunshineHoursPerYear ? `, ${Math.round(context.sunshineHoursPerYear)} sunshine hrs/yr` : ""}${context.meanTempC !== undefined ? `, ${context.meanTempC.toFixed(1)}°C mean` : ""})` : `Standard Thane baseline (${Math.round(context.effectiveIrradiance ?? 1400)} kWh/kW × PR ${(context.effectivePr ?? 0.78).toFixed(2)})`}`,
         `- Electricity output: ${Math.round(context.yearlyKwh)} kWh/year (~${(context.dailyKwh ?? context.yearlyKwh / 365).toFixed(1)} kWh/day, ~${(context.perPanelDailyKwh ?? 2.1).toFixed(2)} kWh/panel/day)`,
@@ -591,7 +593,7 @@ async function handleSolarResearch(request: Request): Promise<Response> {
       osmAddress ? `Verified OSM location: ${osmAddress}` : "",
       wiki ? `Landmark context (${wiki.title}): ${wiki.extract}` : "",
       `Measured roof polygon: ${Math.round(d.footprintM2)} m² footprint | Usable ${Math.round(d.usableAreaM2)} m² (${Math.round(d.usablePct)}%) | Roof axis ${d.roofAxisDeg}°`,
-      `Geometric panel placement: ${d.fittedPanels} physically fitted 540W panels (target ${d.panels} panels = ${d.systemKw.toFixed(1)} kW)`,
+      `Geometric panel placement: ${d.fittedPanels} physically fitted ${d.panelWatt ?? 550}W panels (target ${d.panels} panels = ${d.systemKw.toFixed(1)} kW)`,
       cal
         ? `Past-year 2025 Open-Meteo measured solar report at (${d.lat.toFixed(4)}, ${d.lng.toFixed(4)}): Annual GHI ${cal.annualGhiKwhM2} kWh/m², ${cal.sunshineHoursPerYear} sunshine hours, mean temp ${cal.meanTempC}°C, thermal PR ${cal.tempDeratedPr}, Peak month ${monthsEn[meteo!.peakMonthIdx]}, Monsoon low ${monthsEn[meteo!.lowMonthIdx]}. Calibrated yield = ${calibratedYearlyKwh} kWh/yr (${calibratedDailyKwh} kWh/day).`
         : "Past-year solar archive unavailable; using Thane baseline 1400 kWh/kW.",

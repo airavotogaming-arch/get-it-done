@@ -117,7 +117,7 @@ function getSystemPrompt(data: AiAdvisorRequest): string {
 }
 
 export const askAiAdvisor = createServerFn({ method: "POST" })
-  .inputValidator(advisorRequestSchema)
+  .validator(advisorRequestSchema)
   .handler(async ({ data }): Promise<AiAdvisorReply> => {
     setResponseHeader("Cache-Control", "no-store");
     if (!isWithinRateLimit()) return { ok: false, code: "rate_limited" };

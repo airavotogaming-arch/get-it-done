@@ -265,7 +265,7 @@ function BuildingDetailPage() {
         />
       </div>
 
-      <AiAdvisor building={building} inputs={inp} result={res} lang={lang} />
+      <AiAdvisor building={building} inputs={inp} result={res} lang={lang} mode="market" />
 
       {/* Interactive controls + charts */}
       <div className="grid gap-6 lg:grid-cols-12">
