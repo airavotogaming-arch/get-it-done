@@ -515,8 +515,30 @@ function annualSavingsForGeneration(
   return { selfUsedKwh, exportedKwh, rawSavings };
 }
 
+export interface SiteSolarCalibration {
+  annualGhiKwhM2: number;
+  sunshineHoursPerYear: number;
+  meanTempC: number;
+  tempDeratedPr: number;
+  monthlyShare: number[];
+  yearLabel: string;
+}
+
+export interface RoofPanelFit {
+  panels: [number, number][][];
+  fittedCount: number;
+  rows: number;
+  cols: number;
+  roofAxisDeg: number;
+}
+
 /** Pure estimate: every displayed solar, cost, savings and impact number derives from these inputs. */
-export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
+export function calc(
+  b: Building,
+  inp: Inputs,
+  cfg: SolarConfig,
+  calibration?: SiteSolarCalibration,
+) {
   const totalRoofArea = Math.max(0, b.footprint);
   const usablePercent = clamp(
     Number.isFinite(inp.roofPct) ? inp.roofPct : defaultRoofPercent(b.type),
@@ -535,8 +557,10 @@ export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
   const systemKw = (panels * panelWatt) / 1000;
   const orientationFactor = orientationFactorFor(inp.orientation);
   const tiltFactor = tiltFactorFor(inp.roofTilt);
-  const annualKwh =
-    systemKw * cfg.peakSunHours * 365 * cfg.performanceRatio * orientationFactor * tiltFactor;
+  const isCalibrated = Boolean(calibration && calibration.annualGhiKwhM2 > 0);
+  const effectiveIrradiance = isCalibrated ? calibration!.annualGhiKwhM2 : cfg.peakSunHours * 365;
+  const effectivePr = isCalibrated ? calibration!.tempDeratedPr : cfg.performanceRatio;
+  const annualKwh = systemKw * effectiveIrradiance * effectivePr * orientationFactor * tiltFactor;
   const tariff = tariffFor(b.type, cfg);
   const annualConsumptionKwh = tariff > 0 ? (Math.max(0, inp.bill) * 12) / tariff : 0;
   const netMetering = inp.netMetering ?? cfg.netMeteringDefault;
@@ -558,7 +582,17 @@ export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
   const subsidy = inp.subsidy ? subsidyFor(b.type, systemKw, cfg) : 0;
   const netCost = Math.max(0, grossCost - subsidy);
   const payback = annualSavings > 0 ? netCost / annualSavings : 0;
-  const monthly = cfg.monthlyShare.map((share) => share * annualKwh);
+  const activeShares =
+    isCalibrated && calibration!.monthlyShare.length === 12
+      ? calibration!.monthlyShare
+      : cfg.monthlyShare;
+  const monthly = activeShares.map((share) => share * annualKwh);
+  const dailyKwh = annualKwh / 365;
+  const perPanelDailyKwh = panels > 0 ? dailyKwh / panels : 0;
+  const recommendedInverterKw =
+    systemKw > 0 ? Math.max(1, Math.round((systemKw / 1.15) * 2) / 2) : 0;
+  const peakMonthKwh = monthly.length > 0 ? Math.max(...monthly) : 0;
+  const monsoonLowKwh = monthly.length > 0 ? Math.min(...monthly) : 0;
   const cumulative: number[] = [-netCost];
   const yearlySavings: number[] = [];
   let run = -netCost;
@@ -593,6 +627,14 @@ export function calc(b: Building, inp: Inputs, cfg: SolarConfig) {
     systemKw,
     annualKwh,
     yearlyKwh: annualKwh,
+    dailyKwh,
+    perPanelDailyKwh,
+    recommendedInverterKw,
+    peakMonthKwh,
+    monsoonLowKwh,
+    effectiveIrradiance,
+    effectivePr,
+    isCalibrated,
     tariff,
     annualConsumptionKwh,
     selfUsedKwh: flow.selfUsedKwh,
@@ -653,4 +695,124 @@ export function footprintPolygon(b: Building): [number, number][] {
     const ry = x * Math.sin(rot) + y * Math.cos(rot);
     return [b.lat + ry / mLat, b.lng + rx / mLng];
   });
+}
+
+function pointInXYPolygon(x: number, y: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i]!;
+    const [xj, yj] = poly[j]!;
+    const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/** Places rectangular solar panels physically aligned to the building's longest roof edge. */
+export function fitPanelsOnRoof(b: Building, targetPanels: number, roofPct = 60): RoofPanelFit {
+  const outline = footprintPolygon(b);
+  if (outline.length < 3 || targetPanels <= 0) {
+    return { panels: [], fittedCount: 0, rows: 0, cols: 0, roofAxisDeg: 0 };
+  }
+
+  const mLat = 111320;
+  const mLng = 111320 * Math.cos((b.lat * Math.PI) / 180);
+  const xy: [number, number][] = outline.map(([lat, lng]) => [
+    (lng - b.lng) * mLng,
+    (lat - b.lat) * mLat,
+  ]);
+
+  // Dominant roof axis from longest polygon edge
+  let bestLenSq = -1;
+  let axisAngle = 0;
+  for (let i = 0; i < xy.length; i++) {
+    const [x1, y1] = xy[i]!;
+    const [x2, y2] = xy[(i + 1) % xy.length]!;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq > bestLenSq) {
+      bestLenSq = lenSq;
+      axisAngle = Math.atan2(dy, dx);
+    }
+  }
+
+  const cosA = Math.cos(-axisAngle);
+  const sinA = Math.sin(-axisAngle);
+  const rotPoly: [number, number][] = xy.map(([x, y]) => [
+    x * cosA - y * sinA,
+    x * sinA + y * cosA,
+  ]);
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  for (const [u, v] of rotPoly) {
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+  }
+
+  // Standard 540–550Wp module (~2.28m × 1.13m) + parapet setback & service aisle
+  const panelW = 1.15;
+  const panelH = 2.28;
+  const gapU = 0.25;
+  const gapV = 0.45;
+  const setback = roofPct < 40 ? 1.4 : 0.85;
+  const stepU = panelW + gapU;
+  const stepV = panelH + gapV;
+
+  const limit = Math.min(Math.max(0, Math.floor(targetPanels)), 1800);
+  const panels: [number, number][][] = [];
+  const rowSet = new Set<number>();
+  const colSet = new Set<number>();
+
+  const cosB = Math.cos(axisAngle);
+  const sinB = Math.sin(axisAngle);
+
+  let rowIdx = 0;
+  for (let v = minV + setback; v + panelH <= maxV - setback && panels.length < limit; v += stepV) {
+    let colIdx = 0;
+    for (
+      let u = minU + setback;
+      u + panelW <= maxU - setback && panels.length < limit;
+      u += stepU
+    ) {
+      const cornersUV: [number, number][] = [
+        [u, v],
+        [u + panelW, v],
+        [u + panelW, v + panelH],
+        [u, v + panelH],
+      ];
+      const cx = u + panelW / 2;
+      const cy = v + panelH / 2;
+      const fits =
+        pointInXYPolygon(cx, cy, rotPoly) &&
+        cornersUV.every(([cu, cv]) => pointInXYPolygon(cu, cv, rotPoly));
+
+      if (fits) {
+        const latLngCorners: [number, number][] = cornersUV.map(([cu, cv]) => {
+          const x = cu * cosB - cv * sinB;
+          const y = cu * sinB + cv * cosB;
+          return [+(b.lat + y / mLat).toFixed(6), +(b.lng + x / mLng).toFixed(6)];
+        });
+        panels.push(latLngCorners);
+        rowSet.add(rowIdx);
+        colSet.add(colIdx);
+      }
+      colIdx++;
+    }
+    rowIdx++;
+  }
+
+  const normalizedDeg = ((Math.round((axisAngle * 180) / Math.PI) % 180) + 180) % 180;
+  return {
+    panels,
+    fittedCount: panels.length,
+    rows: rowSet.size,
+    cols: colSet.size,
+    roofAxisDeg: normalizedDeg,
+  };
 }

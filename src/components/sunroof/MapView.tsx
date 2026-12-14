@@ -6,9 +6,9 @@ import {
   useApiLoadingStatus,
   useMap,
 } from "@vis.gl/react-google-maps";
-import { footprintPolygon, type Building } from "@/lib/solar";
+import { estimatedHeightFor, footprintPolygon, type Building } from "@/lib/solar";
 
-export const THANE_CENTER: google.maps.LatLngLiteral = { lat: 19.212, lng: 72.971 };
+export const THANE_CENTER: google.maps.LatLngLiteral = { lat: 19.2024, lng: 72.9642 };
 
 export interface MapBounds {
   south: number;
@@ -29,6 +29,12 @@ interface Props {
   analyzed: Set<string>;
   selectedId: string | null;
   mapType: "hybrid" | "roadmap";
+  is3d: boolean;
+  heading: number;
+  showFlux: boolean;
+  showMask: boolean;
+  showPanels: boolean;
+  fluxIntensity: number;
   missingKeyLabel: string;
   loadErrorLabel: string;
   refererErrorLabel: string;
@@ -36,26 +42,42 @@ interface Props {
   onSelect: (id: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
   onReady: (controller: MapController) => void;
+  panelPolygons?: [number, number][][] | undefined;
 }
 
 interface CallbackProps {
+  is3d: boolean;
+  heading: number;
   onMapClick: ((lat: number, lng: number) => void) | undefined;
   onReady: (controller: MapController) => void;
 }
 
-function MapBridge({ onReady, onMapClick }: CallbackProps) {
+function zoomForFootprint(footprintM2: number): number {
+  if (footprintM2 >= 8000) return 18;
+  if (footprintM2 >= 1800) return 18.6;
+  if (footprintM2 >= 500) return 19.2;
+  return 19.8;
+}
+
+function MapBridge({ is3d, heading, onReady, onMapClick }: CallbackProps) {
   const map = useMap();
   const readyRef = useRef(onReady);
   const clickRef = useRef(onMapClick);
+  const cameraRef = useRef({ is3d, heading });
   readyRef.current = onReady;
   clickRef.current = onMapClick;
+  cameraRef.current = { is3d, heading };
 
   useEffect(() => {
     if (!map) return;
     readyRef.current({
       flyTo: (lat, lng, zoom) => {
-        map.panTo({ lat, lng });
-        if (zoom !== undefined) map.setZoom(zoom);
+        map.moveCamera({
+          center: { lat, lng },
+          zoom: zoom ?? 19,
+          tilt: cameraRef.current.is3d ? 45 : 0,
+          heading: cameraRef.current.heading,
+        });
       },
       zoomIn: () => {
         const zoom = map.getZoom();
@@ -86,6 +108,14 @@ function MapBridge({ onReady, onMapClick }: CallbackProps) {
     return () => clickListener.remove();
   }, [map]);
 
+  useEffect(() => {
+    if (!map) return;
+    map.moveCamera({
+      tilt: is3d ? 45 : 0,
+      heading,
+    });
+  }, [map, is3d, heading]);
+
   return null;
 }
 
@@ -113,7 +143,7 @@ function markerContent(building: Building, selected: boolean, done: boolean) {
   if (selected) {
     const label = document.createElement("span");
     label.className = "sr-roof-label";
-    label.textContent = `${building.footprint.toFixed(1)} m² roof`;
+    label.textContent = `${building.footprint.toFixed(0)} m² roof`;
     container.append(label);
   }
   return container;
@@ -141,12 +171,32 @@ function GoogleMapLayers({
   buildings,
   analyzed,
   selectedId,
+  is3d,
+  heading,
+  showFlux,
+  showMask,
+  fluxIntensity,
   onSelect,
-}: Pick<Props, "buildings" | "analyzed" | "selectedId" | "onSelect">) {
+}: Pick<
+  Props,
+  | "buildings"
+  | "analyzed"
+  | "selectedId"
+  | "is3d"
+  | "heading"
+  | "showFlux"
+  | "showMask"
+  | "fluxIntensity"
+  | "onSelect"
+>) {
   const map = useMap();
   const selectRef = useRef(onSelect);
+  const cameraRef = useRef({ is3d, heading });
+  const prevSelectedIdRef = useRef<string | null>(null);
   selectRef.current = onSelect;
+  cameraRef.current = { is3d, heading };
 
+  // Markers & clustering
   useEffect(() => {
     if (!map) return;
     const markers = buildings
@@ -169,7 +219,7 @@ function GoogleMapLayers({
     const updateClusters = () => {
       for (const cluster of clusterMarkers) cluster.map = null;
       clusterMarkers.length = 0;
-      const zoom = map.getZoom() ?? 14;
+      const zoom = map.getZoom() ?? 18;
       const remaining = markers.filter(({ selected }) => !selected);
 
       while (remaining.length > 0) {
@@ -207,11 +257,12 @@ function GoogleMapLayers({
           title: `${group.length} buildings`,
         });
         cluster.addEventListener("gmp-click", () => {
-          const bounds = new google.maps.LatLngBounds();
-          group.forEach((item) =>
-            bounds.extend({ lat: item.building.lat, lng: item.building.lng }),
-          );
-          map.fitBounds(bounds, 56);
+          map.moveCamera({
+            center: { lat, lng },
+            zoom: Math.min(18, (map.getZoom() ?? 14) + 2),
+            tilt: cameraRef.current.is3d ? 45 : 0,
+            heading: cameraRef.current.heading,
+          });
         });
         cluster.map = map;
         clusterMarkers.push(cluster);
@@ -225,35 +276,156 @@ function GoogleMapLayers({
     updateClusters();
     const zoomListener = map.addListener("zoom_changed", updateClusters);
 
-    let polygon: google.maps.Polygon | null = null;
-    const selected = buildings.find((building) => building.id === selectedId);
-    const outline = selected ? footprintPolygon(selected) : [];
-    if (selected && outline.length >= 3) {
-      const paths = outline.map(([lat, lng]) => ({ lat, lng }));
-      polygon = new google.maps.Polygon({
-        paths,
-        clickable: true,
-        strokeColor: "#d4f56a",
-        strokeOpacity: 1,
-        strokeWeight: 2,
-        fillColor: "#d4f56a",
-        fillOpacity: 0.15,
-        zIndex: 20,
-      });
-      polygon.setMap(map);
-      polygon.addListener("click", () => selectRef.current(selected.id));
-      const bounds = new google.maps.LatLngBounds();
-      paths.forEach((point) => bounds.extend(point));
-      map.fitBounds(bounds, 44);
-    }
-
     return () => {
       zoomListener.remove();
       for (const cluster of clusterMarkers) cluster.map = null;
       for (const item of markers) item.marker.map = null;
-      polygon?.setMap(null);
     };
   }, [map, buildings, analyzed, selectedId]);
+
+  // Camera focus on selected building while preserving 3D tilt & heading
+  useEffect(() => {
+    if (!map || !selectedId) return;
+    if (prevSelectedIdRef.current === selectedId) return;
+    const selected = buildings.find((b) => b.id === selectedId);
+    if (!selected) return;
+    prevSelectedIdRef.current = selectedId;
+    map.moveCamera({
+      center: { lat: selected.lat, lng: selected.lng },
+      zoom: zoomForFootprint(selected.footprint),
+      tilt: cameraRef.current.is3d ? 45 : 0,
+      heading: cameraRef.current.heading,
+    });
+  }, [map, buildings, selectedId]);
+
+  // Roof Mask + Solar Flux Heatmap + 3D Drop-Shadow Polygons
+  useEffect(() => {
+    if (!map) return;
+    const overlays: google.maps.Polygon[] = [];
+    const selected = buildings.find((b) => b.id === selectedId);
+
+    // Subtle flux / footprint tint on nearby buildings when Flux layer is active
+    if (showFlux) {
+      for (const b of buildings) {
+        if (b.id === selectedId) continue;
+        const ring = footprintPolygon(b);
+        if (ring.length < 3) continue;
+        const poly = new google.maps.Polygon({
+          paths: ring.map(([lat, lng]) => ({ lat, lng })),
+          clickable: true,
+          strokeColor: "#f59e0b",
+          strokeOpacity: 0.45,
+          strokeWeight: 1,
+          fillColor: fluxIntensity > 0.65 ? "#facc15" : "#f97316",
+          fillOpacity: 0.2 + fluxIntensity * 0.25,
+          zIndex: 8,
+          map,
+        });
+        poly.addListener("click", () => selectRef.current(b.id));
+        overlays.push(poly);
+      }
+    }
+
+    if (selected) {
+      const outline = footprintPolygon(selected);
+      if (outline.length >= 3) {
+        const paths = outline.map(([lat, lng]) => ({ lat, lng }));
+
+        // 3D depth shadow offset proportional to building height when 3D view is on
+        if (is3d) {
+          const heightM = Math.min(45, estimatedHeightFor(selected));
+          const shadowLat = -heightM * 0.0000032;
+          const shadowLng = heightM * 0.0000032;
+          const shadow = new google.maps.Polygon({
+            paths: outline.map(([lat, lng]) => ({
+              lat: lat + shadowLat,
+              lng: lng + shadowLng,
+            })),
+            clickable: false,
+            strokeWeight: 0,
+            fillColor: "#000000",
+            fillOpacity: 0.42,
+            zIndex: 12,
+            map,
+          });
+          overlays.push(shadow);
+        }
+
+        // Solar Flux heatmap glow on the selected roof
+        if (showFlux) {
+          const fluxColor =
+            fluxIntensity >= 0.72 ? "#fde047" : fluxIntensity >= 0.45 ? "#f59e0b" : "#ea580c";
+          const fluxPoly = new google.maps.Polygon({
+            paths,
+            clickable: true,
+            strokeColor: fluxColor,
+            strokeOpacity: 0.85,
+            strokeWeight: 1.5,
+            fillColor: fluxColor,
+            fillOpacity: 0.26 + fluxIntensity * 0.34,
+            zIndex: 18,
+            map,
+          });
+          fluxPoly.addListener("click", () => selectRef.current(selected.id));
+          overlays.push(fluxPoly);
+        }
+
+        // Crisp lime roof mask outline
+        if (showMask || !showFlux) {
+          const maskPoly = new google.maps.Polygon({
+            paths,
+            clickable: true,
+            strokeColor: "#d4f56a",
+            strokeOpacity: showMask ? 1 : 0.7,
+            strokeWeight: showMask ? 2.5 : 1.5,
+            fillColor: "#d4f56a",
+            fillOpacity: showMask ? (showFlux ? 0.06 : 0.16) : 0.04,
+            zIndex: 20,
+            map,
+          });
+          maskPoly.addListener("click", () => selectRef.current(selected.id));
+          overlays.push(maskPoly);
+        }
+      }
+    }
+
+    return () => {
+      for (const poly of overlays) poly.setMap(null);
+    };
+  }, [map, buildings, selectedId, is3d, showFlux, showMask, fluxIntensity]);
+
+  return null;
+}
+
+function PanelPolygonsLayer({
+  panelPolygons,
+  showPanels,
+}: {
+  panelPolygons?: [number, number][][] | undefined;
+  showPanels: boolean;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map || !showPanels || !panelPolygons || panelPolygons.length === 0) return;
+    const polys = panelPolygons.map(
+      (ring) =>
+        new google.maps.Polygon({
+          paths: ring.map(([lat, lng]) => ({ lat, lng })),
+          clickable: false,
+          strokeColor: "#d4f56a",
+          strokeOpacity: 0.9,
+          strokeWeight: 1,
+          fillColor: "#0f2e4d",
+          fillOpacity: 0.84,
+          zIndex: 28,
+          map,
+        }),
+    );
+    return () => {
+      for (const p of polys) p.setMap(null);
+    };
+  }, [map, panelPolygons, showPanels]);
 
   return null;
 }
@@ -263,6 +435,12 @@ export default function MapView({
   analyzed,
   selectedId,
   mapType,
+  is3d,
+  heading,
+  showFlux,
+  showMask,
+  showPanels,
+  fluxIntensity,
   missingKeyLabel,
   loadErrorLabel,
   refererErrorLabel,
@@ -270,6 +448,7 @@ export default function MapView({
   onSelect,
   onMapClick,
   onReady,
+  panelPolygons,
 }: Props) {
   const status = useApiLoadingStatus();
   const [authError, setAuthError] = useState<"auth" | "referer" | null>(null);
@@ -328,11 +507,13 @@ export default function MapView({
   }
 
   return (
-    <div className="sr-google-map h-full w-full" aria-label="Building map">
+    <div className="sr-google-map h-full w-full" aria-label="3D Building solar map">
       <GoogleMap
         mapId="DEMO_MAP_ID"
         defaultCenter={THANE_CENTER}
-        defaultZoom={14}
+        defaultZoom={18.8}
+        defaultTilt={45}
+        defaultHeading={25}
         maxZoom={21}
         mapTypeId={mapType}
         colorScheme={ColorScheme.DARK}
@@ -341,13 +522,19 @@ export default function MapView({
         disableDefaultUI={true}
         style={{ width: "100%", height: "100%" }}
       >
-        <MapBridge onReady={onReady} onMapClick={onMapClick} />
+        <MapBridge is3d={is3d} heading={heading} onReady={onReady} onMapClick={onMapClick} />
         <GoogleMapLayers
           buildings={buildings}
           analyzed={analyzed}
           selectedId={selectedId}
+          is3d={is3d}
+          heading={heading}
+          showFlux={showFlux}
+          showMask={showMask}
+          fluxIntensity={fluxIntensity}
           onSelect={onSelect}
         />
+        <PanelPolygonsLayer panelPolygons={panelPolygons} showPanels={showPanels} />
       </GoogleMap>
     </div>
   );

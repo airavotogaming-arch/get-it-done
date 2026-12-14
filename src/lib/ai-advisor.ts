@@ -122,7 +122,32 @@ export const askAiAdvisor = createServerFn({ method: "POST" })
     setResponseHeader("Cache-Control", "no-store");
     if (!isWithinRateLimit()) return { ok: false, code: "rate_limited" };
 
-    const apiKey = process.env["GROQ_API_KEY"]?.trim();
+    let apiKey = process.env["GROQ_API_KEY"]?.trim();
+    if (!apiKey) {
+      try {
+        const [{ readFile }, { resolve }] = await Promise.all([
+          import("node:fs/promises"),
+          import("node:path"),
+        ]);
+        const raw = await readFile(resolve(process.cwd(), ".env.local"), "utf8");
+        for (const line of raw.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith("#")) continue;
+          const eq = trimmed.indexOf("=");
+          if (eq === -1 || trimmed.slice(0, eq).trim() !== "GROQ_API_KEY") continue;
+          const val = trimmed
+            .slice(eq + 1)
+            .trim()
+            .replace(/^['"]|['"]$/g, "");
+          if (val) {
+            apiKey = val;
+            break;
+          }
+        }
+      } catch {
+        // No .env.local in production
+      }
+    }
     if (!apiKey) return { ok: false, code: "not_configured" };
 
     const liveProductSearch = needsLiveSolarProductSearch(data.question);

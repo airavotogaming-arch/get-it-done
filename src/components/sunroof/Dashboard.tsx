@@ -1,44 +1,54 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { APIProvider } from "@vis.gl/react-google-maps";
 import {
+  ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   BarChart3,
+  Box,
   Building2,
   Check,
   Clock,
-  Eye,
-  EyeOff,
   FileDown,
   Globe,
+  HelpCircle,
   Layers,
+  LayoutGrid,
   Leaf,
   Loader2,
-  MapPin,
   Maximize,
   Minus,
   PiggyBank,
   Plus,
+  RotateCw,
+  Scan,
   ScanSearch,
   Search,
-  SlidersHorizontal,
+  Sparkles,
   Sun,
-  TreePine,
   TrendingUp,
   Wallet,
+  Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { useGooglePlacesSearch, type GooglePlaceMatch } from "@/hooks/use-google-places";
 import { cn } from "@/lib/utils";
 import { fmt } from "@/lib/i18n";
 import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
-import { calc, PANEL_WATT_OPTIONS, type Building, type BuildingType } from "@/lib/solar";
+import {
+  calc,
+  fitPanelsOnRoof,
+  PANEL_WATT_OPTIONS,
+  type Building,
+  type BuildingType,
+} from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import MapView, { type MapController } from "./MapView";
 import { SidebarNav } from "./SidebarNav";
-import { CountUp, Glass, Ring } from "./bits";
+import { SolarAdvisor } from "./SolarAdvisor";
+import { CountUp } from "./bits";
 import { MonthlyBars, SavingsArea } from "./charts";
 import {
   BuildingDetailsCard,
@@ -53,12 +63,7 @@ const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
 
 export default function Dashboard() {
   return (
-    <APIProvider
-      apiKey={GOOGLE_MAPS_API_KEY}
-      libraries={["marker", "places"]}
-      region="IN"
-      language="en"
-    >
+    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={["marker"]} region="IN" language="en">
       <DashboardContent />
     </APIProvider>
   );
@@ -82,11 +87,20 @@ function DashboardContent() {
     inputsFor,
     patchInputs,
     totalMwh,
+    researchMap,
     downloadPdf,
   } = useSolar();
 
-  const [view, setView] = useState<"dashboard" | "map">("dashboard");
-  const [mapType, setMapType] = useState<"hybrid" | "roadmap">("roadmap");
+  const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
+  const [mapType, setMapType] = useState<"hybrid" | "roadmap">("hybrid");
+  const [is3d, setIs3d] = useState(true);
+  const [heading, setHeading] = useState(25);
+  const [showFlux, setShowFlux] = useState(true);
+  const [showMask, setShowMask] = useState(true);
+  const [showPanels, setShowPanels] = useState(true);
+  const [fluxMonth, setFluxMonth] = useState(2); // March peak default
+  const [showHints, setShowHints] = useState(true);
+
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [osmResults, setOsmResults] = useState<Building[]>([]);
@@ -94,18 +108,32 @@ function DashboardContent() {
   const [loadingArea, setLoadingArea] = useState(false);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const map = useRef<MapController | null>(null);
-
-  const googlePlaces = useGooglePlacesSearch(query, Boolean(GOOGLE_MAPS_API_KEY) && searchOpen);
+  const searchSeq = useRef(0);
 
   const visible = useMemo(() => buildings.filter((b) => types.has(b.type)), [buildings, types]);
   const selected = buildings.find((b) => b.id === selectedId) ?? null;
   const inp = selected ? inputsFor(selected) : null;
+  const research = selected ? researchMap[selected.id] : undefined;
+  const calibration = research?.calibration;
   const res = useMemo(
-    () => (selected && inp ? calc(selected, inp, cfg) : null),
-    [selected, inp, cfg],
+    () => (selected && inp ? calc(selected, inp, cfg, calibration ?? undefined) : null),
+    [selected, inp, cfg, calibration],
+  );
+  const panelFit = useMemo(
+    () => (selected && res && inp ? fitPanelsOnRoof(selected, res.panels, inp.roofPct) : null),
+    [selected, res, inp],
   );
 
-  const vsAvg = res ? Math.round((res.yearlyKwh / cfg.averageThaneAnnualKwh - 1) * 100) : 0;
+  const fluxIntensity = useMemo(() => {
+    const shares =
+      calibration && calibration.monthlyShare.length === 12
+        ? calibration.monthlyShare
+        : cfg.monthlyShare;
+    const maxShare = Math.max(...shares, 0.01);
+    const minShare = Math.min(...shares, 0);
+    const current = shares[fluxMonth] ?? shares[0] ?? 0.08;
+    return Math.max(0.15, Math.min(1, (current - minShare) / Math.max(0.01, maxShare - minShare)));
+  }, [calibration, cfg.monthlyShare, fluxMonth]);
 
   const handleMapReady = useCallback((controller: MapController) => {
     map.current = controller;
@@ -116,9 +144,8 @@ function DashboardContent() {
       addBuildings([b]);
       setTypes((s) => new Set(s).add(b.type));
       setSelectedId(b.id);
-      setView("dashboard");
       setMapNotice(null);
-      map.current?.flyTo(b.lat, b.lng, 18);
+      map.current?.flyTo(b.lat, b.lng, 19);
     },
     [addBuildings, setSelectedId, setTypes],
   );
@@ -132,20 +159,42 @@ function DashboardContent() {
     [buildings, focusBuilding],
   );
 
+  useEffect(() => {
+    const q = query.trim();
+    if (!searchOpen || q.length < 3) return;
+    const seq = ++searchSeq.current;
+    const timer = setTimeout(() => {
+      setSearchingOsm(true);
+      void searchOsmBuildings({ data: { query: q } })
+        .then((found) => {
+          if (searchSeq.current !== seq) return;
+          setOsmResults(found);
+          if (found.length > 0) addBuildings(found);
+        })
+        .catch(() => {
+          // Allow manual retry on transient OSM error
+        })
+        .finally(() => {
+          if (searchSeq.current === seq) setSearchingOsm(false);
+        });
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [query, searchOpen, addBuildings]);
+
   const handleOsmSearch = async () => {
     const q = query.trim();
     if (q.length < 2 || searchingOsm) return;
+    const seq = ++searchSeq.current;
     setSearchingOsm(true);
     try {
       const found = await searchOsmBuildings({ data: { query: q } });
+      if (searchSeq.current !== seq) return;
       setOsmResults(found);
-      if (found.length > 0) {
-        addBuildings(found);
-      }
+      if (found.length > 0) addBuildings(found);
     } catch {
       setMapNotice("OpenStreetMap search is temporarily unavailable. Try again shortly.");
     } finally {
-      setSearchingOsm(false);
+      if (searchSeq.current === seq) setSearchingOsm(false);
     }
   };
 
@@ -191,26 +240,6 @@ function DashboardContent() {
     [focusBuilding, t.osmNoBuildingAtPoint],
   );
 
-  const handleGooglePlaceSelect = async (match: GooglePlaceMatch) => {
-    setQuery("");
-    setSearchOpen(false);
-    setLoadingArea(true);
-    setMapNotice(null);
-    try {
-      const place = await googlePlaces.selectPlace(match.suggestion);
-      if (!place) return;
-      map.current?.flyTo(place.lat, place.lng, 18);
-      const found = await lookupOsmBuildingAtPoint({ data: { lat: place.lat, lng: place.lng } });
-      if (found) {
-        focusBuilding(found);
-      } else {
-        setMapNotice(t.osmNoBuildingAtPoint);
-      }
-    } finally {
-      setLoadingArea(false);
-    }
-  };
-
   const analyze = () => {
     const target = selected ?? visible.find((b) => !analyzed.has(b.id)) ?? visible[0];
     if (!target) return;
@@ -231,89 +260,88 @@ function DashboardContent() {
     else void document.documentElement.requestFullscreen?.();
   };
 
+  const steps = [t.stepInsights, t.stepLayers, t.stepArray, t.stepAiQuotes] as const;
   const monthLabels = t.months;
+  const sunshineHours = calibration?.sunshineHoursPerYear ?? cfg.peakSunHours * 365;
   const breakLabel = res ? `${t.breakEven}: ${t.year} ${res.breakEvenYear}` : "";
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <SidebarNav onDashboardClick={() => setView("dashboard")} />
+      <SidebarNav onDashboardClick={() => setStep(0)} />
 
-      {/* Map */}
-      <div className="relative isolate z-0 h-[48vh] lg:fixed lg:inset-y-0 lg:left-16 lg:right-0 lg:h-auto">
+      {/* Full-bleed 3D Real Map Canvas */}
+      <div className="relative isolate z-0 h-[52vh] lg:fixed lg:inset-y-0 lg:left-16 lg:right-0 lg:h-auto">
         <MapView
           buildings={visible}
           analyzed={analyzed}
           selectedId={selectedId}
           mapType={mapType}
+          is3d={is3d}
+          heading={heading}
+          showFlux={showFlux}
+          showMask={showMask}
+          showPanels={showPanels}
+          fluxIntensity={fluxIntensity}
           hasApiKey={Boolean(GOOGLE_MAPS_API_KEY)}
           missingKeyLabel={t.mapMissingKey}
           loadErrorLabel={t.mapLoadError}
           refererErrorLabel={t.mapRefererError}
+          panelPolygons={panelFit?.panels}
           onSelect={select}
           onMapClick={(lat, lng) => void handleMapClick(lat, lng)}
           onReady={handleMapReady}
         />
-        <div className="absolute bottom-6 right-3 z-[1100] flex flex-col items-end gap-2 lg:bottom-4 lg:right-4">
-          <button
-            type="button"
-            onClick={() => void handleLoadArea()}
-            disabled={loadingArea}
-            title={t.osmLoadArea}
-            aria-label={t.osmLoadArea}
-            className="glass flex h-11 items-center gap-2 rounded-xl px-3 text-xs font-semibold transition-colors hover:text-primary disabled:opacity-60"
-          >
-            {loadingArea ? (
-              <Loader2 className="size-4 animate-spin text-primary" />
-            ) : (
-              <ScanSearch className="size-4 text-primary" />
-            )}
-            <span className="hidden sm:inline">
-              {loadingArea ? t.osmLoadingArea : t.osmLoadArea}
-            </span>
-          </button>
 
-          <button
-            type="button"
+        {/* Left Vertical Layer Dock (matching reference Flux / Mask / 3D / Panels rail) */}
+        <div className="glass pointer-events-auto absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl p-1.5 lg:left-4">
+          <LayerDockButton
+            active={showFlux}
+            icon={Sun}
+            label={t.layerFlux}
+            onClick={() => setShowFlux((v) => !v)}
+          />
+          <LayerDockButton
+            active={showMask}
+            icon={Scan}
+            label={t.layerMask}
+            onClick={() => setShowMask((v) => !v)}
+          />
+          <LayerDockButton
+            active={is3d}
+            icon={Box}
+            label={t.layer3d}
+            onClick={() => setIs3d((v) => !v)}
+          />
+          <LayerDockButton
+            active={false}
+            icon={RotateCw}
+            label={t.layerRotate}
+            onClick={() => {
+              setIs3d(true);
+              setHeading((h) => (h + 45) % 360);
+            }}
+          />
+          <LayerDockButton
+            active={mapType === "hybrid"}
+            icon={Layers}
+            label={t.layerSatellite}
             onClick={() => setMapType((m) => (m === "hybrid" ? "roadmap" : "hybrid"))}
-            title={mapType === "hybrid" ? t.mapRoad : t.mapSatellite}
-            aria-label={mapType === "hybrid" ? t.mapRoad : t.mapSatellite}
-            className="glass flex h-11 items-center gap-2 rounded-xl px-3 text-xs font-semibold transition-colors hover:text-primary"
-          >
-            <Layers className="size-4 text-primary" />
-            <span className="hidden sm:inline">
-              {mapType === "hybrid" ? t.mapRoad : t.mapSatellite}
-            </span>
-          </button>
-
-          {[
-            {
-              icon: view === "map" ? Eye : EyeOff,
-              label: view === "map" ? t.dashboard : t.map,
-              run: () => setView((v) => (v === "dashboard" ? "map" : "dashboard")),
-            },
-            { icon: Maximize, label: t.fullscreen, run: fullscreen },
-            { icon: Plus, label: t.zoomIn, run: () => map.current?.zoomIn() },
-            { icon: Minus, label: t.zoomOut, run: () => map.current?.zoomOut() },
-          ].map((c) => (
-            <button
-              key={c.label}
-              onClick={c.run}
-              title={c.label}
-              aria-label={c.label}
-              className="glass grid size-11 place-items-center rounded-xl transition-colors hover:text-primary"
-            >
-              <c.icon className="size-4" />
-            </button>
-          ))}
+          />
+          <LayerDockButton
+            active={showPanels}
+            icon={LayoutGrid}
+            label={t.layerPanels}
+            onClick={() => setShowPanels((v) => !v)}
+          />
         </div>
       </div>
 
-      {/* Floating UI */}
-      <div className="relative z-10 flex flex-col gap-3 p-3 pb-20 lg:pointer-events-none lg:fixed lg:inset-y-0 lg:left-16 lg:right-0 lg:p-4">
-        {/* Top bar */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[220px] flex-1 lg:max-w-sm">
-            <div className="glass pointer-events-auto flex h-11 items-center gap-2 rounded-full px-4">
+      {/* Floating Guided Workspace */}
+      <div className="relative z-10 flex flex-col gap-3 p-3 pb-20 lg:pointer-events-none lg:fixed lg:inset-y-0 lg:left-16 lg:right-0 lg:justify-between lg:p-4">
+        {/* Top Bar */}
+        <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
+          <div className="relative min-w-[200px] flex-1 lg:max-w-[280px] xl:max-w-xs">
+            <div className="glass pointer-events-auto flex h-10 items-center gap-2 rounded-full px-3.5">
               <Search className="size-4 shrink-0 text-muted-foreground" />
               <input
                 value={query}
@@ -331,12 +359,12 @@ function DashboardContent() {
                 }}
                 onFocus={() => setSearchOpen(true)}
                 onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
-                className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                className="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground sm:text-sm"
               />
               {searchingOsm && <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
             </div>
             {searchOpen && (
-              <div className="glass pointer-events-auto absolute inset-x-0 top-12 z-20 max-h-80 overflow-y-auto rounded-2xl p-1.5">
+              <div className="glass pointer-events-auto absolute inset-x-0 top-11 z-30 max-h-80 overflow-y-auto rounded-2xl p-1.5">
                 {query.trim().length >= 2 && (
                   <button
                     type="button"
@@ -350,52 +378,27 @@ function DashboardContent() {
                     </span>
                   </button>
                 )}
-
-                {googlePlaces.matches.length > 0 && (
-                  <div className="mb-1 border-b border-border/60 pb-1">
-                    <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {t.googlePlacesSection}
-                    </div>
-                    {googlePlaces.matches.map((m) => (
-                      <button
-                        key={m.placeId}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => void handleGooglePlaceSelect(m)}
-                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
-                      >
-                        <MapPin className="size-4 shrink-0 text-primary" />
-                        <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                      </button>
-                    ))}
-                  </div>
+                {osmResults.map((b) => (
+                  <button
+                    key={`osm-${b.id}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      focusBuilding(b);
+                      setQuery("");
+                      setSearchOpen(false);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
+                  >
+                    <Globe className="size-4 shrink-0 text-primary" />
+                    <span className="min-w-0 flex-1 truncate">{b.name}</span>
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {fmt(b.footprint)} m²
+                    </span>
+                  </button>
+                ))}
+                {matches.length === 0 && osmResults.length === 0 && (
+                  <p className="p-3 text-sm text-muted-foreground">{t.noResults}</p>
                 )}
-
-                {osmResults.length > 0 &&
-                  osmResults.map((b) => (
-                    <button
-                      key={`osm-${b.id}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        focusBuilding(b);
-                        setQuery("");
-                        setSearchOpen(false);
-                      }}
-                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
-                    >
-                      <Globe className="size-4 shrink-0 text-primary" />
-                      <span className="min-w-0 flex-1 truncate">{b.name}</span>
-                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                        {fmt(b.footprint)} m²
-                      </span>
-                    </button>
-                  ))}
-
-                {matches.length === 0 &&
-                  osmResults.length === 0 &&
-                  googlePlaces.matches.length === 0 && (
-                    <p className="p-3 text-sm text-muted-foreground">{t.noResults}</p>
-                  )}
                 {matches.map((b) => (
                   <button
                     key={b.id}
@@ -418,19 +421,14 @@ function DashboardContent() {
             )}
           </div>
 
-          <Button variant="hero" size="pill" onClick={analyze} className="pointer-events-auto">
-            {selected && analyzed.has(selected.id) ? <Check /> : <Sun />}
-            {selected && analyzed.has(selected.id) ? t.analyzed : t.analyze}
-          </Button>
-
-          <div className="glass pointer-events-auto flex h-11 items-center gap-1 rounded-full p-1">
+          <div className="glass pointer-events-auto flex h-10 shrink-0 items-center gap-1 rounded-full p-1">
             {TYPES.map((ty) => (
               <button
                 key={ty}
                 onClick={() => toggleType(ty)}
                 aria-pressed={types.has(ty)}
                 className={cn(
-                  "h-9 rounded-full px-3 text-xs font-semibold text-muted-foreground transition-colors",
+                  "h-8 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-muted-foreground transition-colors xl:px-3",
                   types.has(ty) && "bg-accent text-primary",
                 )}
               >
@@ -439,14 +437,14 @@ function DashboardContent() {
             ))}
           </div>
 
-          <div className="glass pointer-events-auto flex h-11 items-center gap-1 rounded-full p-1">
+          <div className="glass pointer-events-auto flex h-10 shrink-0 items-center gap-1 rounded-full p-1">
             {(["en", "mr"] as const).map((l) => (
               <button
                 key={l}
                 onClick={() => setLang(l)}
                 aria-pressed={lang === l}
                 className={cn(
-                  "h-9 rounded-full px-3 text-xs font-semibold text-muted-foreground transition-colors",
+                  "h-8 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-muted-foreground transition-colors",
                   lang === l && "bg-primary text-primary-foreground",
                 )}
               >
@@ -455,23 +453,40 @@ function DashboardContent() {
             ))}
           </div>
 
-          <div className="pointer-events-auto flex w-full items-center gap-2 lg:ml-auto lg:w-auto">
-            <div className="glass flex h-11 min-w-0 flex-1 items-center gap-2 whitespace-nowrap rounded-full px-4 text-sm">
-              <span className="size-2 animate-pulse rounded-full bg-primary" />
+          <div className="pointer-events-auto flex shrink-0 items-center gap-2 lg:ml-auto">
+            <div className="glass hidden h-10 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-xs sm:flex">
+              <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
               <span className="text-muted-foreground">{t.total}:</span>
-              <span className="font-bold text-primary">
-                <CountUp value={totalMwh} digits={1} />
+              <span className="font-bold text-primary tabular-nums">
+                <CountUp value={totalMwh} digits={1} /> MWh
               </span>
-              <span className="text-muted-foreground">{t.potential}</span>
             </div>
+            <Button
+              variant="glass"
+              size="pill"
+              onClick={() => void handleLoadArea()}
+              disabled={loadingArea}
+              title={loadingArea ? t.osmLoadingArea : t.osmLoadArea}
+              className="h-10 px-3"
+            >
+              {loadingArea ? (
+                <Loader2 className="size-4 animate-spin text-primary" />
+              ) : (
+                <ScanSearch className="size-4 text-primary" />
+              )}
+              <span className="hidden xl:inline">
+                {loadingArea ? t.osmLoadingArea : t.osmLoadArea}
+              </span>
+            </Button>
             <Button
               variant="glass"
               size="pill"
               onClick={() => void downloadPdf()}
               title={t.pdf}
               aria-label={t.pdf}
+              className="h-10 px-3"
             >
-              <FileDown />
+              <FileDown className="size-4" />
               <span className="hidden 2xl:inline">{t.pdf}</span>
             </Button>
           </div>
@@ -483,217 +498,109 @@ function DashboardContent() {
           </div>
         )}
 
-        {/* Columns */}
-        <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-          <div
-            className={cn(
-              "no-scrollbar flex flex-col gap-3 lg:max-h-full lg:w-[350px] lg:overflow-y-auto",
-              view === "map" && "lg:hidden",
-            )}
-          >
-            {res && selected ? (
-              <>
-                <Glass>
-                  <CardTitle icon={Sun} title={t.solarPotential} />
-                  <div className="mt-3 flex items-end gap-2">
-                    <span className="text-4xl font-extrabold tracking-tight">
-                      <CountUp value={res.yearlyKwh} />
-                    </span>
-                    <span className="pb-1 text-sm text-muted-foreground">{t.perYear}</span>
+        {/* Middle Area: Right Floating Inspector Panel */}
+        <div className="flex min-h-0 flex-1 items-start justify-end">
+          {res && selected && inp ? (
+            <aside className="glass no-scrollbar pointer-events-auto flex w-full flex-col gap-4 rounded-2xl p-4 lg:max-h-[calc(100vh-148px)] lg:w-[368px] lg:overflow-y-auto">
+              {/* Building Identity Header */}
+              <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="size-4 shrink-0 text-primary" />
+                    <h2 className="truncate text-base font-bold">{selected.name}</h2>
                   </div>
-                  <span
-                    className={cn(
-                      "mt-2 inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold",
-                      vsAvg >= 0 ? "bg-primary/15 text-primary" : "bg-warning/15 text-warning",
-                    )}
-                  >
-                    {vsAvg >= 0 ? "+" : ""}
-                    {vsAvg}% {t.vsAvg}
-                  </span>
-                  <div className="mt-3 h-28">
-                    <MonthlyBars values={res.monthly} labels={monthLabels} />
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                    {lang === "mr" ? selected.localityMr : selected.locality} · {t[selected.type]}
+                    {selected.osmId ? ` · OSM #${selected.osmId}` : ""}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <BuildingPhotoDialog
+                      building={selected}
+                      result={res}
+                      title={t.photos}
+                      details={t.photoDetails}
+                      close={t.footer}
+                      previous={t.previous}
+                      next={t.next}
+                      loadingLabel={t.photoLoading}
+                      streetViewUnavailableLabel={t.photoStreetViewUnavailable}
+                      streetViewLabel={t.photoViewStreet}
+                      satelliteLabel={t.photoViewSatellite}
+                      fallbackButtonLabel={t.photoOpenStreetViewFallback}
+                      buttonClassName="h-7 px-2.5 text-xs"
+                    />
+                    <Link
+                      to="/buildings/$id"
+                      params={{ id: selected.id }}
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-accent/60 px-2.5 text-xs font-medium text-primary hover:bg-accent"
+                    >
+                      {t.viewDetails}
+                      <ArrowUpRight className="size-3" />
+                    </Link>
                   </div>
-                  {res.oversized && (
-                    <p className="mt-3 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                      {t.oversizedWarning}
-                    </p>
+                </div>
+                <Button
+                  variant={analyzed.has(selected.id) ? "secondary" : "hero"}
+                  size="sm"
+                  onClick={analyze}
+                  className="h-8 shrink-0 px-2.5 text-xs"
+                >
+                  {analyzed.has(selected.id) ? (
+                    <Check className="size-3.5 text-primary" />
+                  ) : (
+                    <Sun className="size-3.5" />
                   )}
-                </Glass>
-
-                <Glass>
-                  <CardTitle icon={PiggyBank} title={t.savings} />
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Stat
-                      icon={Wallet}
-                      label={t.annualSavings}
-                      value={
-                        <>
-                          ₹<CountUp value={res.annualSavings} />
-                        </>
-                      }
-                    />
-                    <Stat
-                      icon={Clock}
-                      label={t.payback}
-                      value={
-                        <>
-                          <CountUp value={res.payback} digits={1} /> <small>{t.years}</small>
-                        </>
-                      }
-                    />
-                    <Stat
-                      icon={Leaf}
-                      label={t.co2}
-                      value={
-                        <>
-                          <CountUp value={res.co2} /> <small>{t.kgYear}</small>
-                        </>
-                      }
-                    />
-                    <Stat
-                      icon={TreePine}
-                      label={t.trees}
-                      value={
-                        <>
-                          <CountUp value={res.trees} /> <small>{t.treesUnit}</small>
-                        </>
-                      }
-                    />
-                  </div>
-                </Glass>
-
-                <Glass>
-                  <CardTitle icon={TrendingUp} title={t.savings25} />
-                  <div className="mt-2 flex items-baseline justify-between gap-2">
-                    <span className="text-xs text-muted-foreground">{t.net25}</span>
-                    <span className="text-lg font-bold text-primary">
-                      ₹<CountUp value={res.cumulative[25] ?? 0} />
-                    </span>
-                  </div>
-                  <div className="h-36">
-                    <SavingsArea
-                      values={res.cumulative}
-                      breakEven={res.breakEvenYear}
-                      label={breakLabel}
-                    />
-                  </div>
-                </Glass>
-              </>
-            ) : (
-              <Glass>
-                <p className="text-sm text-muted-foreground">{t.pick}</p>
-              </Glass>
-            )}
-          </div>
-
-          {res && selected && inp && (
-            <div
-              className={cn(
-                "no-scrollbar order-first flex flex-col gap-3 lg:pointer-events-auto lg:order-none lg:mr-16 lg:max-h-full lg:w-[340px] lg:overflow-y-auto",
-                view === "map" && "lg:hidden",
-              )}
-            >
-              <Glass
-                key={selected.id}
-                className="animate-in fade-in slide-in-from-bottom-2 duration-500"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Building2 className="size-4 shrink-0 text-primary" />
-                      <h2 className="truncate text-base font-bold">{selected.name}</h2>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      {selected.address}
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <span className="inline-flex rounded-full bg-accent px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        {t[selected.type]}
-                      </span>
-                      {selected.osmId && (
-                        <span className="text-[11px] tabular-nums text-muted-foreground">
-                          OSM #{selected.osmId}
-                        </span>
-                      )}
-                      <Link
-                        to="/buildings/$id"
-                        params={{ id: selected.id }}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"
-                      >
-                        {t.viewDetails}
-                        <ArrowUpRight className="size-3" />
-                      </Link>
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-center gap-1">
-                    <Ring pct={selected.suitability} />
-                    <span className="text-center text-[10px] text-muted-foreground">
-                      {t.suitability}
-                    </span>
-                  </div>
-                </div>
-                <div className="mt-4 grid grid-cols-3 gap-2">
-                  <Mini
-                    label={t.usableArea}
-                    value={
-                      <>
-                        <CountUp value={res.usableArea} /> m²
-                      </>
-                    }
-                  />
-                  <Mini
-                    label={t.systemSize}
-                    value={
-                      <>
-                        <CountUp value={res.systemKw} digits={1} /> kW
-                      </>
-                    }
-                  />
-                  <Mini label={t.panels} value={<CountUp value={res.panels} />} />
-                </div>
-              </Glass>
-
-              <div className="flex flex-wrap gap-2">
-                <BuildingPhotoDialog
-                  building={selected}
-                  result={res}
-                  title={t.photos}
-                  details={t.photoDetails}
-                  close={t.footer}
-                  previous={t.previous}
-                  next={t.next}
-                  loadingLabel={t.photoLoading}
-                  streetViewUnavailableLabel={t.photoStreetViewUnavailable}
-                />
+                  {analyzed.has(selected.id) ? t.analyzed : t.analyze}
+                </Button>
               </div>
-              <BuildingDetailsCard
-                building={selected}
-                result={res}
-                labels={{
-                  details: t.details,
-                  floors: t.floors,
-                  height: t.height,
-                  roof: t.roofType,
-                  confidence: t.confidence,
-                  shading: t.shading,
-                  dataQuality: t.dataQuality,
-                  osm: "OSM ID",
-                }}
-              />
-              <PanelLayoutPreview count={res.panels} label={t.panelLayout} />
 
-              <Glass>
-                <CardTitle icon={SlidersHorizontal} title={t.controls} />
-                <div className="mt-4 flex flex-col gap-5">
-                  <Control label={t.bill} value={`₹${fmt(inp.bill)}`}>
-                    <Slider
-                      min={500}
-                      max={Math.max(selected.bill * 2, 10000)}
-                      step={selected.bill > 20000 ? 1000 : 100}
-                      value={[inp.bill]}
-                      onValueChange={([v]) => patchInputs(selected.id, { bill: v ?? inp.bill })}
+              {/* Clean 4-Row Solar Insights (matching reference right-panel top block) */}
+              <div className="space-y-2 border-b border-border pb-3 text-xs">
+                <InsightRow
+                  icon={Sun}
+                  label={t.insightSunshine}
+                  value={fmt(sunshineHours)}
+                  accent
+                />
+                <InsightRow
+                  icon={Maximize}
+                  label={t.insightRoofArea}
+                  value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)}`}
+                />
+                <InsightRow
+                  icon={LayoutGrid}
+                  label={t.insightMaxPanels}
+                  value={fmt(res.maxPanels)}
+                />
+                <InsightRow icon={Leaf} label={t.insightCo2} value={fmt(res.co2)} />
+              </div>
+
+              {/* STEP 0: BUILDING INSIGHTS (Gauges + Panel fit + Details) */}
+              {step === 0 && (
+                <div className="space-y-4">
+                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                    <span>{t.showPanelsOnRoof}</span>
+                    <Switch checked={showPanels} onCheckedChange={setShowPanels} />
+                  </label>
+
+                  {/* Dual Circular Gauges matching Screenshot 1 & 3 */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <GaugeCard
+                      title={t.panelCountGauge}
+                      pct={res.maxPanels > 0 ? (res.panels / res.maxPanels) * 100 : 0}
+                      value={`${res.panels}/${res.maxPanels}`}
+                      icon={LayoutGrid}
+                      tone="lime"
                     />
-                  </Control>
+                    <GaugeCard
+                      title={t.energyOutputGauge}
+                      pct={Math.min(100, res.billCover * 100)}
+                      value={`${fmt(res.yearlyKwh)} kWh`}
+                      icon={Zap}
+                      tone="emerald"
+                    />
+                  </div>
+
                   <Control label={t.panelCount} value={String(res.panels)}>
                     <Slider
                       min={1}
@@ -703,24 +610,7 @@ function DashboardContent() {
                       onValueChange={([v]) => patchInputs(selected.id, { panels: v ?? null })}
                     />
                   </Control>
-                  <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
-                    <select
-                      value={res.panelWatt}
-                      onChange={(e) =>
-                        patchInputs(selected.id, {
-                          panelWatt: Number(e.target.value),
-                          panels: null,
-                        })
-                      }
-                      className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
-                    >
-                      {PANEL_WATT_OPTIONS.map((watt) => (
-                        <option key={watt} value={watt}>
-                          {watt} W
-                        </option>
-                      ))}
-                    </select>
-                  </Control>
+
                   <Control label={t.roofPct} value={`${inp.roofPct}%`}>
                     <Slider
                       min={10}
@@ -732,6 +622,59 @@ function DashboardContent() {
                       }
                     />
                   </Control>
+
+                  <BuildingDetailsCard
+                    building={selected}
+                    result={res}
+                    className="border-border/70 bg-background/40"
+                    labels={{
+                      details: t.details,
+                      floors: t.floors,
+                      height: t.height,
+                      roof: t.roofType,
+                      confidence: t.confidence,
+                      shading: t.shading,
+                      dataQuality: t.dataQuality,
+                      osm: "OSM ID",
+                    }}
+                  />
+                </div>
+              )}
+
+              {/* STEP 1: DATA LAYERS (Mask Roof + Solar Flux month scrubber + Orientation/Tilt) */}
+              {step === 1 && (
+                <div className="space-y-4">
+                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                    <span>{t.maskRoofToggle}</span>
+                    <Switch checked={showMask} onCheckedChange={setShowMask} />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                    <span>{t.layerFlux}</span>
+                    <Switch checked={showFlux} onCheckedChange={setShowFlux} />
+                  </label>
+
+                  <div className="rounded-xl border border-border bg-background/45 p-3">
+                    <Control
+                      label={t.solarFluxLabel}
+                      value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} kWh`}
+                    >
+                      <Slider
+                        min={0}
+                        max={11}
+                        step={1}
+                        value={[fluxMonth]}
+                        onValueChange={([v]) => setFluxMonth(v ?? 2)}
+                      />
+                    </Control>
+                    <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
+                      <span>{monthLabels[0]}</span>
+                      <span>{monthLabels[4]}</span>
+                      <span>{monthLabels[6]}</span>
+                      <span>{monthLabels[11]}</span>
+                    </div>
+                  </div>
+
                   <Control
                     label={t.orientation}
                     value={
@@ -752,6 +695,7 @@ function DashboardContent() {
                       <option value="north">{t.north}</option>
                     </select>
                   </Control>
+
                   <Control label={t.tilt} value={`${inp.roofTilt ?? 20}°`}>
                     <Slider
                       min={0}
@@ -761,130 +705,424 @@ function DashboardContent() {
                       onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
                     />
                   </Control>
-                  <label className="flex items-center justify-between gap-3 text-sm">
-                    <span>
-                      {t.subsidy}
-                      <span className="ml-2 text-xs text-muted-foreground">
-                        −₹{fmt(res.subsidy)}
+
+                  <div className="rounded-xl border border-border bg-background/45 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">{t.gridFitLabel}</span>
+                      <span className="font-bold text-primary tabular-nums">
+                        {panelFit?.fittedCount ?? res.panels} ({panelFit?.rows ?? 0}×
+                        {panelFit?.cols ?? 0})
                       </span>
-                    </span>
-                    <Switch
-                      checked={inp.subsidy}
-                      onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
+                    </div>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      {t.roofAxisLabel}: {panelFit?.roofAxisDeg ?? 0}° · {t.panelSpecLabel}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2: CREATE SOLAR ARRAY (Sizing, Savings, Charts & Panel Layout) */}
+              {step === 2 && (
+                <div className="space-y-4">
+                  <Control label={t.bill} value={`₹${fmt(inp.bill)}`}>
+                    <Slider
+                      min={500}
+                      max={Math.max(selected.bill * 2, 10000)}
+                      step={selected.bill > 20000 ? 1000 : 100}
+                      value={[inp.bill]}
+                      onValueChange={([v]) => patchInputs(selected.id, { bill: v ?? inp.bill })}
                     />
-                  </label>
-                  <label className="flex items-center justify-between gap-3 text-sm">
-                    <span>{t.netMetering}</span>
-                    <Switch
-                      checked={inp.netMetering ?? cfg.netMeteringDefault}
-                      onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
+                  </Control>
+
+                  <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
+                    <select
+                      value={res.panelWatt}
+                      onChange={(e) =>
+                        patchInputs(selected.id, {
+                          panelWatt: Number(e.target.value),
+                          panels: null,
+                        })
+                      }
+                      className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                    >
+                      {PANEL_WATT_OPTIONS.map((watt) => (
+                        <option key={watt} value={watt}>
+                          {watt} W
+                        </option>
+                      ))}
+                    </select>
+                  </Control>
+
+                  <div className="space-y-2.5">
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span>
+                        {t.subsidy}
+                        <span className="ml-2 text-xs text-muted-foreground tabular-nums">
+                          −₹{fmt(res.subsidy)}
+                        </span>
+                      </span>
+                      <Switch
+                        checked={inp.subsidy}
+                        onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
+                      />
+                    </label>
+                    <label className="flex items-center justify-between gap-3 text-sm">
+                      <span>{t.netMetering}</span>
+                      <Switch
+                        checked={inp.netMetering ?? cfg.netMeteringDefault}
+                        onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <Stat
+                      icon={Wallet}
+                      label={t.annualSavings}
+                      value={`₹${fmt(res.annualSavings)}`}
                     />
-                  </label>
+                    <Stat
+                      icon={Clock}
+                      label={t.payback}
+                      value={`${fmt(res.payback, 1)} ${t.years}`}
+                    />
+                    <Stat icon={PiggyBank} label={t.netCost} value={`₹${fmt(res.netCost)}`} />
+                    <Stat
+                      icon={TrendingUp}
+                      label={t.net25}
+                      value={`₹${fmt(res.cumulative[25] ?? 0)}`}
+                    />
+                  </div>
+
                   <div className="flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs">
                     <BarChart3
                       className={cn("size-4", res.billCover > 1 ? "text-warning" : "text-primary")}
                     />
-                    <span className="font-bold">
+                    <span className="font-bold tabular-nums">
                       <CountUp value={res.billCover * 100} />%
                     </span>
                     <span className="text-muted-foreground">{t.billCover}</span>
                   </div>
+
+                  {res.oversized && (
+                    <p className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                      {t.oversizedWarning}
+                    </p>
+                  )}
+
+                  <div className="rounded-xl border border-border bg-background/45 p-3">
+                    <div className="mb-2 text-xs font-semibold text-muted-foreground">
+                      {t.monthlyGeneration}
+                    </div>
+                    <div className="h-28">
+                      <MonthlyBars values={res.monthly} labels={monthLabels} />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-background/45 p-3">
+                    <div className="mb-1 text-xs font-semibold text-muted-foreground">
+                      {t.savings25}
+                    </div>
+                    <div className="h-32">
+                      <SavingsArea
+                        values={res.cumulative}
+                        breakEven={res.breakEvenYear}
+                        label={breakLabel}
+                      />
+                    </div>
+                  </div>
+
+                  <PanelLayoutPreview
+                    count={res.panels}
+                    label={t.panelLayout}
+                    className="border-border/70 bg-background/40"
+                  />
+
+                  <details className="rounded-xl border border-border bg-background/40 p-3 text-xs">
+                    <summary className="cursor-pointer font-semibold text-primary">
+                      {t.howCalculated}
+                    </summary>
+                    <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
+                      <li>
+                        {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² × {res.usablePercent}%
+                      </li>
+                      <li>
+                        {t.assumptionPanel}: {res.panelWatt} W, {cfg.panelAreaM2} m²
+                      </li>
+                      <li>
+                        {t.assumptionSun}: {fmt(res.effectiveIrradiance)} ×{" "}
+                        {res.effectivePr.toFixed(2)} PR × {res.orientationFactor} orient
+                      </li>
+                      <li>
+                        {t.assumptionTariff}: ₹{res.tariff}/kWh
+                      </li>
+                    </ul>
+                  </details>
                 </div>
-              </Glass>
-              <details className="glass rounded-2xl p-4 text-xs">
-                <summary className="cursor-pointer font-semibold text-primary">
-                  {t.howCalculated}
-                </summary>
-                <ul className="mt-3 list-disc space-y-1 pl-4 text-muted-foreground">
-                  <li>
-                    {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² × {res.usablePercent}%
-                  </li>
-                  <li>
-                    {t.assumptionPanel}: {res.panelWatt} W, {cfg.panelAreaM2} m² including spacing
-                  </li>
-                  <li>
-                    {t.assumptionSun}: {cfg.peakSunHours} hours/day × {cfg.performanceRatio}{" "}
-                    performance ratio × {res.orientationFactor} orientation × {res.tiltFactor} tilt
-                  </li>
-                  <li>
-                    {t.assumptionTariff}: ₹{res.tariff}/kWh; {t.assumptionDegradation}:{" "}
-                    {cfg.degradationPerYear * 100}%/year
-                  </li>
-                  <li>
-                    {t.assumptionEmissions}: {cfg.gridFactor} kg CO₂/kWh; {t.assumptionTrees}:{" "}
-                    {cfg.co2PerTreeKg} kg/tree/year
-                  </li>
-                </ul>
-              </details>
-              <EmiCalculator
-                principal={res.netCost}
-                savings={res.annualSavings / 12}
-                title={t.emiTitle}
-                rateLabel={t.interestRate}
-                monthsLabel={t.loanMonths}
-                emiLabel={t.monthlyEmi}
-                compareLabel={t.monthlySavings}
-              />
-              <InstallerQuoteForm
-                building={selected}
-                title={t.installerQuotes}
-                nameLabel={t.yourName}
-                phoneLabel={t.phone}
-                emailLabel={t.email}
-                messageLabel={t.message}
-                submitLabel={t.submit}
-                successLabel={t.quoteSuccess}
-              />
+              )}
+
+              {/* STEP 3: AI ADVISOR, EMI & INSTALLER QUOTES */}
+              {step === 3 && (
+                <div className="space-y-4">
+                  <SolarAdvisor
+                    building={selected}
+                    inputs={inp}
+                    result={res}
+                    panelFit={panelFit}
+                    variant="card"
+                    className="border-border/70 bg-background/45 p-3.5"
+                  />
+                  <EmiCalculator
+                    principal={res.netCost}
+                    savings={res.annualSavings / 12}
+                    title={t.emiTitle}
+                    rateLabel={t.interestRate}
+                    monthsLabel={t.loanMonths}
+                    emiLabel={t.monthlyEmi}
+                    compareLabel={t.monthlySavings}
+                    className="border-border/70 bg-background/40"
+                  />
+                  <InstallerQuoteForm
+                    building={selected}
+                    title={t.installerQuotes}
+                    nameLabel={t.yourName}
+                    phoneLabel={t.phone}
+                    emailLabel={t.email}
+                    messageLabel={t.message}
+                    submitLabel={t.submit}
+                    successLabel={t.quoteSuccess}
+                    className="border-border/70 bg-background/40"
+                  />
+                </div>
+              )}
+            </aside>
+          ) : (
+            <div className="glass pointer-events-auto rounded-2xl p-4 text-sm text-muted-foreground">
+              {t.pick}
             </div>
           )}
         </div>
 
-        <p className="text-center text-[11px] text-muted-foreground lg:self-center lg:rounded-full lg:bg-background/70 lg:px-3 lg:py-1 lg:backdrop-blur">
-          {t.osmClickHint} · {t.footer} · {t.sourceNote}
-        </p>
+        {/* Bottom Dock: Guided Hint Popover + Next/Back Step Pill + Map Zoom/Hints Controls */}
+        <div className="flex flex-col items-center gap-2 lg:relative">
+          {showHints && (
+            <div className="glass pointer-events-auto max-w-md rounded-2xl border-primary/35 px-4 py-3 text-xs shadow-xl">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-bold text-primary">
+                  <Sparkles className="size-3.5" />
+                  {t.hintTitles[step]}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowHints(false)}
+                  className="text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  ×
+                </button>
+              </div>
+              <p className="mt-1 leading-relaxed text-muted-foreground">{t.hintBodies[step]}</p>
+            </div>
+          )}
+
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            {/* Spacer for balance on desktop */}
+            <div className="hidden w-44 lg:block" />
+
+            {/* Center Back / Next Guided Pill */}
+            <div className="glass pointer-events-auto mx-auto flex h-12 items-center gap-2 rounded-full border-primary/40 px-2 shadow-xl">
+              <button
+                type="button"
+                disabled={step === 0}
+                onClick={() => setStep((s) => Math.max(0, s - 1) as 0 | 1 | 2 | 3)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-3 text-xs font-semibold text-foreground transition-colors hover:bg-primary/20 hover:text-primary disabled:opacity-40"
+              >
+                <ArrowLeft className="size-3.5" />
+                {t.stepBack}
+              </button>
+
+              <div className="flex flex-col items-center px-2 sm:px-4">
+                <span className="whitespace-nowrap text-[11px] font-extrabold tracking-wider text-primary">
+                  {steps[step]}
+                </span>
+                <div className="mt-1 flex items-center gap-1.5">
+                  {steps.map((label, idx) => (
+                    <button
+                      key={label}
+                      type="button"
+                      aria-label={label}
+                      onClick={() => setStep(idx as 0 | 1 | 2 | 3)}
+                      className={cn(
+                        "h-1.5 rounded-full transition-all",
+                        idx === step
+                          ? "w-5 bg-primary"
+                          : "w-1.5 bg-muted-foreground/40 hover:bg-muted-foreground",
+                      )}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={step === 3}
+                onClick={() => setStep((s) => Math.min(3, s + 1) as 0 | 1 | 2 | 3)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-bold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+              >
+                {t.stepNext}
+                <ArrowRight className="size-3.5" />
+              </button>
+            </div>
+
+            {/* Bottom-Right Compact Controls + Show Hints Switch */}
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <label className="glass flex h-10 cursor-pointer items-center gap-2 rounded-full px-3 text-xs font-medium">
+                <HelpCircle className="size-3.5 text-primary" />
+                <span className="whitespace-nowrap">{t.showHints}</span>
+                <Switch checked={showHints} onCheckedChange={setShowHints} />
+              </label>
+              <button
+                type="button"
+                onClick={() => map.current?.zoomIn()}
+                title={t.zoomIn}
+                aria-label={t.zoomIn}
+                className="glass grid size-10 place-items-center rounded-xl transition-colors hover:text-primary"
+              >
+                <Plus className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => map.current?.zoomOut()}
+                title={t.zoomOut}
+                aria-label={t.zoomOut}
+                className="glass grid size-10 place-items-center rounded-xl transition-colors hover:text-primary"
+              >
+                <Minus className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={fullscreen}
+                title={t.fullscreen}
+                aria-label={t.fullscreen}
+                className="glass grid size-10 place-items-center rounded-xl transition-colors hover:text-primary"
+              >
+                <Maximize className="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
 
-function CardTitle({ icon: Icon, title }: { icon: typeof Sun; title: string }) {
+function LayerDockButton({
+  active,
+  icon: Icon,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  icon: typeof Sun;
+  label: string;
+  onClick: () => void;
+}) {
   return (
-    <div className="flex items-center gap-2">
-      <span className="grid size-7 place-items-center rounded-lg bg-accent text-primary">
-        <Icon className="size-4" />
-      </span>
-      <h3 className="text-sm font-semibold">{title}</h3>
-    </div>
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      title={label}
+      className={cn(
+        "flex w-12 flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold transition-colors",
+        active
+          ? "bg-primary/20 text-primary ring-1 ring-primary/40"
+          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      <Icon className="size-4" />
+      <span className="leading-none">{label}</span>
+    </button>
   );
 }
 
-function Stat({
+function InsightRow({
   icon: Icon,
   label,
   value,
+  accent,
 }: {
   icon: typeof Sun;
   label: string;
-  value: React.ReactNode;
+  value: string;
+  accent?: boolean;
 }) {
   return (
-    <div className="rounded-2xl border border-border bg-card/60 p-3">
-      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-        <Icon className="size-3.5" />
-        {label}
-      </div>
-      <div className="mt-2 text-xl font-bold tracking-tight [&_small]:text-xs [&_small]:font-medium [&_small]:text-muted-foreground">
-        {value}
-      </div>
+    <div className="flex items-center justify-between gap-2">
+      <span className="flex items-center gap-2 text-muted-foreground">
+        <Icon
+          className={cn("size-3.5 shrink-0", accent ? "text-primary" : "text-muted-foreground")}
+        />
+        <span className="truncate">{label}</span>
+      </span>
+      <span className="font-bold tabular-nums text-foreground">{value}</span>
     </div>
   );
 }
 
-function Mini({ label, value }: { label: string; value: React.ReactNode }) {
+function GaugeCard({
+  title,
+  pct,
+  value,
+  icon: Icon,
+  tone,
+}: {
+  title: string;
+  pct: number;
+  value: string;
+  icon: typeof Sun;
+  tone: "lime" | "emerald";
+}) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const r = 24;
+  const c = 2 * Math.PI * r;
   return (
-    <div className="rounded-xl bg-accent px-2.5 py-2">
-      <div className="text-[10px] leading-tight text-muted-foreground">{label}</div>
-      <div className="mt-1 text-sm font-bold">{value}</div>
+    <div className="flex flex-col items-center rounded-xl border border-border bg-background/45 p-3 text-center">
+      <span className="text-[11px] font-medium text-muted-foreground">{title}</span>
+      <div className="relative my-2 grid size-16 place-items-center">
+        <svg width={64} height={64} className="-rotate-90">
+          <circle cx={32} cy={32} r={r} fill="none" strokeWidth={4} className="stroke-border" />
+          <circle
+            cx={32}
+            cy={32}
+            r={r}
+            fill="none"
+            strokeWidth={4}
+            strokeLinecap="round"
+            strokeDasharray={c}
+            strokeDashoffset={c * (1 - clamped / 100)}
+            className={cn(
+              "transition-[stroke-dashoffset] duration-700 ease-out",
+              tone === "lime" ? "stroke-primary" : "stroke-emerald-400",
+            )}
+          />
+        </svg>
+        <Icon
+          className={cn("absolute size-4", tone === "lime" ? "text-primary" : "text-emerald-400")}
+        />
+      </div>
+      <span className="text-xs font-extrabold tabular-nums text-foreground">{value}</span>
+    </div>
+  );
+}
+
+function Stat({ icon: Icon, label, value }: { icon: typeof Sun; label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-border bg-background/45 p-2.5">
+      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <Icon className="size-3" />
+        <span className="truncate">{label}</span>
+      </div>
+      <div className="mt-1 text-sm font-bold tabular-nums text-foreground">{value}</div>
     </div>
   );
 }
@@ -900,9 +1138,9 @@ function Control({
 }) {
   return (
     <div>
-      <div className="mb-2.5 flex items-center justify-between text-sm">
+      <div className="mb-2 flex items-center justify-between text-xs">
         <span className="text-muted-foreground">{label}</span>
-        <span className="font-bold tabular-nums">{value}</span>
+        <span className="font-bold tabular-nums text-primary">{value}</span>
       </div>
       {children}
     </div>

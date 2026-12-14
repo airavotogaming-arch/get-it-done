@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { STRINGS, fmt, type Lang, type Strings } from "./i18n";
+import type { SolarResearchResult } from "./ai";
 import {
   BUILDINGS,
   DEFAULT_CONFIG,
@@ -54,6 +55,8 @@ interface SolarContextValue {
   resetAllInputs: () => void;
   totalMwh: number;
   avgKwh: number;
+  researchMap: Record<string, SolarResearchResult>;
+  saveResearch: (id: string, result: SolarResearchResult) => void;
   downloadPdf: (buildingIds?: string[]) => Promise<void>;
   downloadCsv: (buildingIds?: string[]) => void;
 }
@@ -70,6 +73,7 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     () => new Set([BUILDINGS[0]?.id ?? "", BUILDINGS[1]?.id ?? ""].filter(Boolean)),
   );
   const [inputs, setInputs] = useState<Record<string, Inputs>>({});
+  const [researchMap, setResearchMap] = useState<Record<string, SolarResearchResult>>({});
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -191,6 +195,9 @@ export function SolarProvider({ children }: { children: ReactNode }) {
 
   const resetCfg = useCallback(() => setCfg(DEFAULT_CONFIG), []);
   const resetAllInputs = useCallback(() => setInputs({}), []);
+  const saveResearch = useCallback((id: string, result: SolarResearchResult) => {
+    setResearchMap((prev) => ({ ...prev, [id]: result }));
+  }, []);
 
   const avgKwh = useMemo(
     () =>
@@ -405,6 +412,8 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     resetAllInputs,
     totalMwh,
     avgKwh,
+    researchMap,
+    saveResearch,
     downloadPdf,
     downloadCsv,
   };

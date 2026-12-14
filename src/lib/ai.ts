@@ -1,0 +1,144 @@
+import type { SiteSolarCalibration } from "./solar";
+
+export interface SolarAdvisorContext {
+  buildingName: string;
+  locality: string;
+  buildingType: "residential" | "commercial" | "society";
+  footprintM2: number;
+  suitabilityPct: number;
+  usableAreaM2: number;
+  usablePct: number;
+  monthlyBillInr: number;
+  systemKw: number;
+  panels: number;
+  fittedPanels?: number | undefined;
+  roofAxisDeg?: number | undefined;
+  yearlyKwh: number;
+  dailyKwh?: number | undefined;
+  perPanelDailyKwh?: number | undefined;
+  recommendedInverterKw?: number | undefined;
+  annualSavingsInr: number;
+  grossCostInr: number;
+  subsidyInr: number;
+  netCostInr: number;
+  paybackYears: number;
+  net25YearInr: number;
+  billCoverPct: number;
+  co2KgPerYear: number;
+  tariffInrPerKwh: number;
+  effectiveIrradiance?: number | undefined;
+  effectivePr?: number | undefined;
+  isCalibrated?: boolean | undefined;
+  sunshineHoursPerYear?: number | undefined;
+  meanTempC?: number | undefined;
+  yearLabel?: string | undefined;
+}
+
+export interface SolarResearchResult {
+  calibration: SiteSolarCalibration | null;
+  peakMonthIdx: number;
+  lowMonthIdx: number;
+  avgDailyKwhM2: number | null;
+  osmAddress: string | null;
+  landmarkTitle: string | null;
+  landmarkExtract: string | null;
+  aiSummary: string;
+  sources: string[];
+}
+
+export async function streamSolarAdvisor(
+  params: {
+    question: string;
+    lang: "en" | "mr";
+    history?: Array<{ role: "user" | "assistant"; content: string }> | undefined;
+    context?: SolarAdvisorContext | undefined;
+  },
+  onDelta: (chunk: string) => void,
+  signal?: AbortSignal | undefined,
+): Promise<void> {
+  const res = await fetch("/api/solar-advisor", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `HTTP_${res.status}`);
+  }
+
+  if (!res.body) {
+    throw new Error("EMPTY_STREAM");
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop() ?? "";
+
+    for (const evt of events) {
+      for (const line of evt.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const jsonStr = trimmed.slice(5).trim();
+        if (!jsonStr) continue;
+        const msg = JSON.parse(jsonStr) as {
+          delta?: string;
+          error?: string;
+          done?: boolean;
+        };
+        if (msg.error) {
+          throw new Error(msg.error);
+        }
+        if (msg.delta) {
+          onDelta(msg.delta);
+        }
+      }
+    }
+  }
+}
+
+export async function fetchSolarResearch(
+  params: {
+    buildingName: string;
+    locality: string;
+    lat: number;
+    lng: number;
+    buildingType: "residential" | "commercial" | "society";
+    footprintM2: number;
+    suitabilityPct: number;
+    usableAreaM2: number;
+    usablePct: number;
+    monthlyBillInr: number;
+    systemKw: number;
+    panels: number;
+    fittedPanels: number;
+    roofAxisDeg: number;
+    tariffInrPerKwh: number;
+    subsidyInr: number;
+    netCostInr: number;
+    lang: "en" | "mr";
+  },
+  signal?: AbortSignal | undefined,
+): Promise<SolarResearchResult> {
+  const res = await fetch("/api/solar-research", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `HTTP_${res.status}`);
+  }
+
+  return (await res.json()) as SolarResearchResult;
+}

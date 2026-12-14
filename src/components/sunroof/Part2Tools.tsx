@@ -22,6 +22,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
+  footprintPolygon,
+  fitPanelsOnRoof,
   buildingConfidence,
   emiFor,
   panelLayoutFor,
@@ -40,6 +42,10 @@ type Props = {
   next: string;
   loadingLabel: string;
   streetViewUnavailableLabel: string;
+  streetViewLabel?: string | undefined;
+  satelliteLabel?: string | undefined;
+  fallbackButtonLabel?: string | undefined;
+  buttonClassName?: string | undefined;
 };
 
 function StreetViewPanoramaLayer({
@@ -60,7 +66,11 @@ function StreetViewPanoramaLayer({
     onStatus("loading");
 
     new google.maps.StreetViewService()
-      .getPanorama({ location: { lat, lng }, radius: 300 })
+      .getPanorama({
+        location: { lat, lng },
+        radius: 400,
+        source: google.maps.StreetViewSource.OUTDOOR,
+      })
       .then(({ data }) => {
         if (cancelled) return;
         const panoId = data.location?.pano;
@@ -69,7 +79,7 @@ function StreetViewPanoramaLayer({
           return;
         }
         panorama.setPano(panoId);
-        panorama.setPov({ heading: 0, pitch: 0 });
+        panorama.setPov({ heading: 0, pitch: 5 });
         panorama.setVisible(true);
         onStatus("ready");
       })
@@ -86,16 +96,91 @@ function StreetViewPanoramaLayer({
   return null;
 }
 
+function SatelliteRoofOverlayLayer({
+  building,
+  panelsCount,
+  usablePercent,
+}: {
+  building: Building;
+  panelsCount: number;
+  usablePercent: number;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map) return;
+    const outline = footprintPolygon(building);
+    const roofPoly =
+      outline.length >= 3
+        ? new google.maps.Polygon({
+            paths: outline.map(([lat, lng]) => ({ lat, lng })),
+            clickable: false,
+            strokeColor: "#d4f56a",
+            strokeOpacity: 1,
+            strokeWeight: 2,
+            fillColor: "#d4f56a",
+            fillOpacity: 0.14,
+            zIndex: 10,
+            map,
+          })
+        : null;
+
+    const fit = fitPanelsOnRoof(building, panelsCount, usablePercent);
+    const panelPolys = fit.panels.map(
+      (ring) =>
+        new google.maps.Polygon({
+          paths: ring.map(([lat, lng]) => ({ lat, lng })),
+          clickable: false,
+          strokeColor: "#d4f56a",
+          strokeOpacity: 0.95,
+          strokeWeight: 1,
+          fillColor: "#0f2e4d",
+          fillOpacity: 0.85,
+          zIndex: 20,
+          map,
+        }),
+    );
+
+    const targetZoom =
+      building.footprint >= 8000
+        ? 18
+        : building.footprint >= 1800
+          ? 18.8
+          : building.footprint >= 500
+            ? 19.4
+            : 20;
+    map.moveCamera({
+      center: { lat: building.lat, lng: building.lng },
+      zoom: targetZoom,
+      tilt: 45,
+      heading: 25,
+    });
+
+    return () => {
+      roofPoly?.setMap(null);
+      for (const p of panelPolys) p.setMap(null);
+    };
+  }, [map, building, panelsCount, usablePercent]);
+
+  return null;
+}
+
 function BuildingPhotoPreview({
   building,
+  result,
   mode,
   loadingLabel,
   streetViewUnavailableLabel,
+  fallbackButtonLabel,
+  onSwitchToSatellite,
 }: {
   building: Building;
+  result: Result;
   mode: "street" | "satellite";
   loadingLabel: string;
   streetViewUnavailableLabel: string;
+  fallbackButtonLabel: string;
+  onSwitchToSatellite: () => void;
 }) {
   const [streetViewStatus, setStreetViewStatus] = useState<"loading" | "ready" | "unavailable">(
     "loading",
@@ -106,30 +191,41 @@ function BuildingPhotoPreview({
       <GoogleMap
         mapId="DEMO_MAP_ID"
         defaultCenter={{ lat: building.lat, lng: building.lng }}
-        defaultZoom={mode === "satellite" ? 20 : 16}
+        defaultZoom={mode === "satellite" ? 20 : 17}
         maxZoom={21}
-        mapTypeId={mode === "satellite" ? "satellite" : "roadmap"}
+        mapTypeId={mode === "satellite" ? "hybrid" : "roadmap"}
         backgroundColor="#0b0b0b"
         gestureHandling="greedy"
         disableDefaultUI={true}
         streetViewControl={false}
         mapTypeControl={false}
         fullscreenControl={false}
-        zoomControl={false}
+        zoomControl={true}
         keyboardShortcuts={false}
         style={{ width: "100%", height: "100%" }}
       >
-        {mode === "street" && (
+        {mode === "street" ? (
           <StreetViewPanoramaLayer
             lat={building.lat}
             lng={building.lng}
             onStatus={setStreetViewStatus}
           />
+        ) : (
+          <SatelliteRoofOverlayLayer
+            building={building}
+            panelsCount={result.panels}
+            usablePercent={result.usablePercent}
+          />
         )}
       </GoogleMap>
       {mode === "street" && streetViewStatus !== "ready" && (
-        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center bg-[#0b0b0b]/80 px-4 text-center text-sm text-muted-foreground">
-          {streetViewStatus === "loading" ? loadingLabel : streetViewUnavailableLabel}
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#0b0b0b]/85 px-4 text-center text-sm text-muted-foreground">
+          <p>{streetViewStatus === "loading" ? loadingLabel : streetViewUnavailableLabel}</p>
+          {streetViewStatus === "unavailable" && (
+            <Button type="button" size="sm" variant="secondary" onClick={onSwitchToSatellite}>
+              {fallbackButtonLabel}
+            </Button>
+          )}
         </div>
       )}
     </div>
@@ -146,6 +242,10 @@ export function BuildingPhotoDialog({
   next,
   loadingLabel,
   streetViewUnavailableLabel,
+  streetViewLabel = "Street View",
+  satelliteLabel = "Satellite roof",
+  fallbackButtonLabel = "Switch to Satellite roof view",
+  buttonClassName,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
@@ -154,12 +254,13 @@ export function BuildingPhotoDialog({
       <Button
         variant="outline"
         size="sm"
+        className={buttonClassName}
         onClick={() => {
           setIndex(0);
           setOpen(true);
         }}
       >
-        <ImageIcon className="size-4" />
+        <ImageIcon className="size-4 text-primary" />
         {title}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -168,25 +269,74 @@ export function BuildingPhotoDialog({
             <DialogTitle>{building.name}</DialogTitle>
             <DialogDescription>{details}</DialogDescription>
           </DialogHeader>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={index === 0 ? "default" : "outline"}
+              onClick={() => setIndex(0)}
+            >
+              {streetViewLabel}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={index === 1 ? "default" : "outline"}
+              onClick={() => setIndex(1)}
+            >
+              {satelliteLabel}
+            </Button>
+            <span className="ml-auto text-xs text-muted-foreground">
+              {result.confidence} confidence
+            </span>
+          </div>
           <BuildingPhotoPreview
             building={building}
+            result={result}
             mode={index === 0 ? "street" : "satellite"}
             loadingLabel={loadingLabel}
             streetViewUnavailableLabel={streetViewUnavailableLabel}
+            fallbackButtonLabel={fallbackButtonLabel}
+            onSwitchToSatellite={() => setIndex(1)}
           />
+          <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-card/60 p-3 text-xs sm:grid-cols-4">
+            <div>
+              <span className="block text-muted-foreground">Footprint</span>
+              <b className="tabular-nums">
+                {Math.round(result.totalRoofArea).toLocaleString("en-IN")} m²
+              </b>
+            </div>
+            <div>
+              <span className="block text-muted-foreground">Usable roof</span>
+              <b className="tabular-nums">
+                {Math.round(result.usableArea).toLocaleString("en-IN")} m²
+              </b>
+            </div>
+            <div>
+              <span className="block text-muted-foreground">Capacity / Panels</span>
+              <b className="tabular-nums">
+                {result.systemKw.toFixed(1)} kW ({result.panels})
+              </b>
+            </div>
+            <div>
+              <span className="block text-muted-foreground">Annual output</span>
+              <b className="tabular-nums text-primary">
+                {Math.round(result.yearlyKwh).toLocaleString("en-IN")} kWh
+              </b>
+            </div>
+          </div>
           <div className="flex items-center justify-between gap-2">
             <Button variant="outline" size="sm" onClick={() => setIndex((index + 1) % 2)}>
               {previous}
             </Button>
-            <span className="text-xs text-muted-foreground">
-              {index === 0 ? "Street View" : "Satellite roof"} · {result.confidence} confidence
-            </span>
+            <span className="truncate text-xs text-muted-foreground">{building.address}</span>
             <Button variant="outline" size="sm" onClick={() => setIndex((index + 1) % 2)}>
               {next}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {close} · {building.address}
+          <p className="text-[11px] text-muted-foreground">
+            {close}
+            {building.osmId ? ` · OSM #${building.osmId}` : ""}
           </p>
         </DialogContent>
       </Dialog>
@@ -198,6 +348,7 @@ export function BuildingDetailsCard({
   building,
   result,
   labels,
+  className,
 }: {
   building: Building;
   result: Result;
@@ -211,57 +362,83 @@ export function BuildingDetailsCard({
     dataQuality: string;
     osm: string;
   };
+  className?: string | undefined;
 }) {
   const confidence = buildingConfidence(building);
   return (
-    <div className="grid gap-2 rounded-xl border border-border bg-card p-4 text-sm sm:grid-cols-2">
-      <h3 className="sm:col-span-2 font-semibold">{labels.details}</h3>
-      <span className="text-muted-foreground">
-        {labels.floors}: <b className="text-foreground">{building.levels ?? "—"}</b>
-      </span>
-      <span className="text-muted-foreground">
-        {labels.height}: <b className="text-foreground">{result.estimatedHeightM.toFixed(1)} m</b>
-      </span>
-      <span className="text-muted-foreground">
-        {labels.roof}: <b className="text-foreground">{result.roofType}</b>
-      </span>
-      <span className="text-muted-foreground">
-        {labels.osm}: <b className="text-foreground">{building.osmId ?? "—"}</b>
-      </span>
-      <TooltipProvider>
-        <span className="flex items-center gap-1 text-muted-foreground">
-          {labels.shading}:{" "}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <HelpCircle className="size-3.5 text-primary" />
-            </TooltipTrigger>
-            <TooltipContent>{labels.dataQuality}</TooltipContent>
-          </Tooltip>
-        </span>
-      </TooltipProvider>
-      <span
-        className={cn(
-          "font-semibold",
-          confidence === "High"
-            ? "text-primary"
-            : confidence === "Medium"
-              ? "text-warning"
-              : "text-destructive",
-        )}
-      >
-        {labels.confidence}: {confidence}
-      </span>
+    <div className={cn("rounded-xl border border-border bg-card p-4 text-sm", className)}>
+      <h3 className="mb-3 text-sm font-semibold">{labels.details}</h3>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-muted-foreground">{labels.floors}</span>
+          <b className="whitespace-nowrap text-foreground tabular-nums">{building.levels ?? "—"}</b>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-muted-foreground">{labels.height}</span>
+          <b className="whitespace-nowrap text-foreground tabular-nums">
+            {result.estimatedHeightM.toFixed(1)} m
+          </b>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-muted-foreground">{labels.roof}</span>
+          <b className="whitespace-nowrap text-foreground">{result.roofType}</b>
+        </div>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-muted-foreground">{labels.osm}</span>
+          <b className="whitespace-nowrap text-foreground tabular-nums">{building.osmId ?? "—"}</b>
+        </div>
+        <TooltipProvider>
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="truncate text-muted-foreground">{labels.shading}</span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={labels.dataQuality}
+                  className="inline-flex shrink-0 items-center text-primary"
+                >
+                  <HelpCircle className="size-3.5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-xs">{labels.dataQuality}</TooltipContent>
+            </Tooltip>
+          </div>
+        </TooltipProvider>
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-muted-foreground">{labels.confidence}</span>
+          <b
+            className={cn(
+              "whitespace-nowrap font-semibold",
+              confidence === "High"
+                ? "text-primary"
+                : confidence === "Medium"
+                  ? "text-warning"
+                  : "text-destructive",
+            )}
+          >
+            {confidence}
+          </b>
+        </div>
+      </div>
     </div>
   );
 }
 
-export function PanelLayoutPreview({ count, label }: { count: number; label: string }) {
+export function PanelLayoutPreview({
+  count,
+  label,
+  className,
+}: {
+  count: number;
+  label: string;
+  className?: string | undefined;
+}) {
   const layout = panelLayoutFor(count);
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
-      <div className="mb-3 flex items-center justify-between text-sm font-semibold">
+    <div className={cn("rounded-xl border border-border bg-card p-4", className)}>
+      <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold">
         <span>{label}</span>
-        <span className="text-xs text-muted-foreground">
+        <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
           {count} panels · {layout.rows} × {layout.columns}
         </span>
       </div>
@@ -291,6 +468,7 @@ export function EmiCalculator({
   monthsLabel,
   emiLabel,
   compareLabel,
+  className,
 }: {
   principal: number;
   savings: number;
@@ -299,12 +477,13 @@ export function EmiCalculator({
   monthsLabel: string;
   emiLabel: string;
   compareLabel: string;
+  className?: string | undefined;
 }) {
   const [rate, setRate] = useState(8.5);
   const [months, setMonths] = useState(60);
   const emi = emiFor(principal, rate, months);
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
+    <div className={cn("rounded-xl border border-border bg-card p-4", className)}>
       <div className="mb-3 flex items-center gap-2 font-semibold">
         <Calculator className="size-4 text-primary" />
         {title}
@@ -336,11 +515,11 @@ export function EmiCalculator({
       <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
         <div className="rounded-lg bg-accent p-3">
           <span className="block text-xs text-muted-foreground">{emiLabel}</span>
-          <b>₹{Math.round(emi).toLocaleString("en-IN")}/mo</b>
+          <b className="tabular-nums">₹{Math.round(emi).toLocaleString("en-IN")}/mo</b>
         </div>
         <div className={cn("rounded-lg p-3", emi <= savings ? "bg-primary/15" : "bg-warning/15")}>
           <span className="block text-xs text-muted-foreground">{compareLabel}</span>
-          <b>₹{Math.round(savings).toLocaleString("en-IN")}/mo</b>
+          <b className="tabular-nums">₹{Math.round(savings).toLocaleString("en-IN")}/mo</b>
         </div>
       </div>
     </div>
@@ -356,6 +535,7 @@ export function InstallerQuoteForm({
   messageLabel,
   submitLabel,
   successLabel,
+  className,
 }: {
   building: Building;
   title: string;
@@ -365,6 +545,7 @@ export function InstallerQuoteForm({
   messageLabel: string;
   submitLabel: string;
   successLabel: string;
+  className?: string | undefined;
 }) {
   const [form, setForm] = useState({ name: "", phone: "", email: "", message: "" });
   const [status, setStatus] = useState<string | null>(null);
@@ -372,7 +553,7 @@ export function InstallerQuoteForm({
     setForm((current) => ({ ...current, [key]: value }));
   return (
     <form
-      className="rounded-xl border border-border bg-card p-4"
+      className={cn("rounded-xl border border-border bg-card p-4", className)}
       onSubmit={async (e) => {
         e.preventDefault();
         setStatus(null);

@@ -146,7 +146,7 @@
   --panel-border: rgba(255, 255, 255, 0.06);
   --text: #f2f2f2;
   --muted: #8a8a8a;
-  --accent: #d4f56a;
+  --sr-lime: #d4f56a;
 }
 
 /* Google Maps applies its built-in dark color scheme; keep the canvas near-black. */
@@ -175,7 +175,10 @@
   background: #1a1a1a;
   color: #f2f2f2;
   box-sizing: border-box;
-  transition: transform 180ms ease, background 180ms ease, box-shadow 180ms ease;
+  transition:
+    transform 180ms ease,
+    background 180ms ease,
+    box-shadow 180ms ease;
 }
 .sr-marker > svg {
   position: relative;
@@ -185,7 +188,11 @@
   position: absolute;
   inset: -5px;
   border-radius: 50%;
-  background: conic-gradient(from -90deg, var(--accent) var(--progress, 0deg), transparent var(--progress, 0deg));
+  background: conic-gradient(
+    from -90deg,
+    var(--sr-lime) var(--progress, 0deg),
+    transparent var(--progress, 0deg)
+  );
   content: "";
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
@@ -223,7 +230,7 @@
   border-radius: 50%;
   background: rgba(20, 20, 20, 0.94);
   box-shadow: 0 0 0 5px rgba(212, 245, 106, 0.12);
-  color: var(--accent);
+  color: var(--sr-lime);
   font-size: 13px;
   font-weight: 700;
 }
@@ -236,7 +243,7 @@
   border: 1px solid var(--panel-border);
   border-radius: 999px;
   background: rgba(20, 20, 20, 0.94);
-  color: var(--accent);
+  color: var(--sr-lime);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   font-size: 10px;
   font-weight: 600;

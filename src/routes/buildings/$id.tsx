@@ -7,6 +7,7 @@ import { AiAdvisor } from "@/components/sunroof/AiAdvisor";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { PageShell } from "@/components/sunroof/PageShell";
+import { SolarAdvisor } from "@/components/sunroof/SolarAdvisor";
 import { CountUp, Ring } from "@/components/sunroof/bits";
 import { MonthlyBars, SavingsArea } from "@/components/sunroof/charts";
 import {
@@ -17,7 +18,7 @@ import {
   PanelLayoutPreview,
 } from "@/components/sunroof/Part2Tools";
 import { fmt } from "@/lib/i18n";
-import { BUILDINGS, calc, defaultInputs } from "@/lib/solar";
+import { BUILDINGS, calc, defaultInputs, fitPanelsOnRoof } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 
 const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
@@ -65,15 +66,21 @@ function BuildingDetailPage() {
     inputsFor,
     patchInputs,
     setSelectedId,
+    researchMap,
     downloadPdf,
   } = useSolar();
 
   const building = buildings.find((b) => b.id === id);
 
   const inp = building ? inputsFor(building) : null;
+  const calibration = building ? researchMap[building.id]?.calibration : undefined;
   const res = useMemo(
-    () => (building && inp ? calc(building, inp, cfg) : null),
-    [building, inp, cfg],
+    () => (building && inp ? calc(building, inp, cfg, calibration ?? undefined) : null),
+    [building, inp, cfg, calibration],
+  );
+  const panelFit = useMemo(
+    () => (building && res && inp ? fitPanelsOnRoof(building, res.panels, inp.roofPct) : null),
+    [building, res, inp],
   );
 
   if (!building || !inp || !res) {
@@ -182,6 +189,9 @@ function BuildingDetailPage() {
             next={t.next}
             loadingLabel={t.photoLoading}
             streetViewUnavailableLabel={t.photoStreetViewUnavailable}
+            streetViewLabel={t.photoViewStreet}
+            satelliteLabel={t.photoViewSatellite}
+            fallbackButtonLabel={t.photoOpenStreetViewFallback}
           />
           <span className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
             {t.sourceNote}
@@ -405,6 +415,52 @@ function BuildingDetailPage() {
           </section>
         </div>
       </div>
+
+      {/* Calculation & Roof Fit Proof */}
+      <section className="mt-6 rounded-xl border border-border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-bold">{t.howCalculated}</h2>
+          <span className="rounded-full bg-accent px-2.5 py-1 text-xs font-semibold text-primary">
+            {res.isCalibrated ? t.calibratedBadge : t.baselineBadge}
+          </span>
+        </div>
+        <p className="mt-2 rounded-lg bg-background p-3 font-mono text-xs text-muted-foreground">
+          {fmt(building.footprint)} m² × {inp.roofPct}% = {fmt(res.usableArea)} m² →{" "}
+          {fmt(res.systemKw, 1)} kW × {fmt(res.effectiveIrradiance)} × {res.effectivePr.toFixed(2)}{" "}
+          = {fmt(res.yearlyKwh)} {t.perYear}
+        </p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard
+            label={t.gridFitLabel}
+            value={`${panelFit?.fittedCount ?? res.panels} (${panelFit?.rows ?? 0}×${panelFit?.cols ?? 0})`}
+            detail={`${t.roofAxisLabel}: ${panelFit?.roofAxisDeg ?? 0}° · ${t.panelSpecLabel}`}
+          />
+          <MetricCard
+            label={t.dailyOutput}
+            value={`${fmt(res.dailyKwh, 1)} kWh`}
+            detail={`${t.perPanelDaily}: ${fmt(res.perPanelDailyKwh, 2)} kWh`}
+          />
+          <MetricCard
+            label={t.inverterSize}
+            value={`${fmt(res.recommendedInverterKw, 1)} kVA`}
+            detail={`${t.systemSize}: ${fmt(res.systemKw, 1)} kW`}
+          />
+          <MetricCard
+            label={t.peakVsMonsoon}
+            value={`${fmt(res.peakMonthKwh)} / ${fmt(res.monsoonLowKwh)}`}
+            detail="kWh/mo (peak vs monsoon)"
+          />
+        </div>
+      </section>
+
+      <SolarAdvisor
+        building={building}
+        inputs={inp}
+        result={res}
+        panelFit={panelFit}
+        variant="card"
+        className="mt-6"
+      />
 
       {/* 25-year milestone table */}
       <section className="mt-6 rounded-xl border border-border bg-card p-5">
