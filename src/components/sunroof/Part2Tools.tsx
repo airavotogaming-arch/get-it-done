@@ -134,7 +134,7 @@ function SatelliteRoofOverlayLayer({
           strokeColor: "#d4f56a",
           strokeOpacity: 0.95,
           strokeWeight: 1,
-          fillColor: "#0f2e4d",
+          fillColor: "#0b1114",
           fillOpacity: 0.85,
           zIndex: 20,
           map,

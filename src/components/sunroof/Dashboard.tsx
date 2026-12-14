@@ -1291,12 +1291,12 @@ function GaugeCard({
             strokeDashoffset={c * (1 - clamped / 100)}
             className={cn(
               "transition-[stroke-dashoffset] duration-700 ease-out",
-              tone === "lime" ? "stroke-primary" : "stroke-emerald-400",
+              tone === "lime" ? "stroke-primary" : "stroke-foreground",
             )}
           />
         </svg>
         <Icon
-          className={cn("absolute size-4", tone === "lime" ? "text-primary" : "text-emerald-400")}
+          className={cn("absolute size-4", tone === "lime" ? "text-primary" : "text-foreground")}
         />
       </div>
       <span className="text-xs font-extrabold tabular-nums text-foreground">{value}</span>

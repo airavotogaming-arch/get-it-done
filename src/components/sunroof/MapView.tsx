@@ -323,22 +323,47 @@ function pushColoredLine(
   pushColoredVert(buf, bx, by, bz, c);
 }
 
+/** Keep roof geometry on one side of a horizontal line (y <= maxY, local metres). */
+function clipPolygonBelowY(poly: [number, number][], maxY: number): [number, number][] {
+  const out: [number, number][] = [];
+  if (poly.length < 3) return out;
+  let s = poly[poly.length - 1]!;
+  for (const e of poly) {
+    const eIn = e[1] <= maxY;
+    const sIn = s[1] <= maxY;
+    if (eIn !== sIn) {
+      const t = (maxY - s[1]) / (e[1] - s[1] || 1e-9);
+      out.push([s[0] + t * (e[0] - s[0]), maxY]);
+    }
+    if (eIn) out.push(e);
+    s = e;
+  }
+  return out;
+}
+
+/**
+ * Sun exposure 0..1 across a roof. It rises evenly from the north edge to the south edge,
+ * so it blends smoothly whatever the roof outline is.
+ */
 function solarFluxFactor(
-  x: number,
+  _x: number,
   y: number,
   minY: number,
   maxY: number,
-  minX: number,
-  maxX: number,
+  _minX: number,
+  _maxX: number,
   intensity: number,
 ): number {
   const spanY = Math.max(2, maxY - minY);
-  const spanX = Math.max(2, maxX - minX);
   const southT = Math.max(0, Math.min(1, 1 - (y - minY) / spanY));
-  const ridgeT = Math.max(0, Math.min(1, 1 - Math.abs((x - (minX + maxX) / 2) / (spanX * 0.65))));
-  return Math.max(0, Math.min(1, (0.64 * southT + 0.36 * ridgeT) * (0.45 + 0.55 * intensity)));
+  return (0.2 + 0.8 * southT) * (0.45 + 0.55 * intensity);
 }
 
+const FLUX_RGB: [number, number, number] = [0.83, 0.96, 0.48];
+const FLUX_ALPHA_MIN = 0.1;
+const FLUX_ALPHA_RANGE = 0.6;
+
+/** One accent only: the roof goes from a faint to a strong lime tint as sun exposure rises. */
 function solarFluxVertexColor(
   x: number,
   y: number,
@@ -347,18 +372,10 @@ function solarFluxVertexColor(
   minX: number,
   maxX: number,
   intensity: number,
-  isSelected: boolean,
+  _isSelected: boolean,
 ): Rgba {
   const f = solarFluxFactor(x, y, minY, maxY, minX, maxX, intensity);
-  const alpha = (isSelected ? 0.62 : 0.56) + intensity * 0.24;
-
-  // Ramp: warm orange (#f97316) -> golden yellow (#facc15) -> bright peak yellow (#fef08a)
-  if (f >= 0.55) {
-    const t = (f - 0.55) / 0.45;
-    return [1.0, 0.8 + t * 0.16, 0.06 + t * 0.22, alpha];
-  }
-  const t = f / 0.55;
-  return [0.96 + t * 0.04, 0.43 + t * 0.37, 0.04 + t * 0.02, alpha];
+  return [FLUX_RGB[0], FLUX_RGB[1], FLUX_RGB[2], FLUX_ALPHA_MIN + f * FLUX_ALPHA_RANGE];
 }
 
 function appendExtrudedRoofBuilding(
@@ -390,13 +407,21 @@ function appendExtrudedRoofBuilding(
     for (let i = 0; i < xy.length; i += 1) {
       const a = xy[i]!;
       const b = xy[(i + 1) % xy.length]!;
-      pushColoredVert(fillBuf, a[0], a[1], 0.05, wallColor);
-      pushColoredVert(fillBuf, b[0], b[1], 0.05, wallColor);
-      pushColoredVert(fillBuf, b[0], b[1], roofZ, wallColor);
+      // Light each wall by the way it faces (sun from the south-west) so the block reads as solid.
+      const ex = b[0] - a[0];
+      const ey = b[1] - a[1];
+      const len = Math.hypot(ex, ey) || 1;
+      const facing = Math.abs((ey / len) * -0.6 + (-ex / len) * -0.8);
+      const k = 0.7 + 0.9 * facing;
+      const lit: Rgba = [wallColor[0] * k, wallColor[1] * k, wallColor[2] * k, wallColor[3]];
+      const base: Rgba = [lit[0] * 0.6, lit[1] * 0.6, lit[2] * 0.6, lit[3]];
+      pushColoredVert(fillBuf, a[0], a[1], 0.05, base);
+      pushColoredVert(fillBuf, b[0], b[1], 0.05, base);
+      pushColoredVert(fillBuf, b[0], b[1], roofZ, lit);
 
-      pushColoredVert(fillBuf, a[0], a[1], 0.05, wallColor);
-      pushColoredVert(fillBuf, b[0], b[1], roofZ, wallColor);
-      pushColoredVert(fillBuf, a[0], a[1], roofZ, wallColor);
+      pushColoredVert(fillBuf, a[0], a[1], 0.05, base);
+      pushColoredVert(fillBuf, b[0], b[1], roofZ, lit);
+      pushColoredVert(fillBuf, a[0], a[1], roofZ, lit);
     }
   }
 
@@ -701,7 +726,7 @@ function GoogleMapLayers({
 
           if (snap.showFocus) {
             const outer = 3200;
-            const blueDim: Rgba = [0.05, 0.17, 0.38, 0.56];
+            const blueDim: Rgba = [0.03, 0.04, 0.04, 0.62];
             pushColoredQuad(
               triVerts,
               [-outer, halfBox],
@@ -739,8 +764,7 @@ function GoogleMapLayers({
               blueDim,
             );
 
-            const frameOuter: Rgba = [0.22, 0.56, 0.98, 0.96];
-            const frameInner: Rgba = [0.45, 0.78, 1.0, 0.65];
+            const frameOuter: Rgba = [1, 1, 1, 0.5];
             const drawRect = (h: number, z: number, c: Rgba) => {
               pushColoredLine(lineVerts, -h, -h, z, h, -h, z, c);
               pushColoredLine(lineVerts, h, -h, z, h, h, z, c);
@@ -748,14 +772,11 @@ function GoogleMapLayers({
               pushColoredLine(lineVerts, -h, h, z, -h, -h, z, c);
             };
             drawRect(halfBox, 0.8, frameOuter);
-            drawRect(halfBox + 1.2, 0.8, frameOuter);
-            drawRect(halfBox - 0.8, 0.8, frameInner);
           }
 
           const selectedRoofHeight = (b: Building) => {
             if (!snap.is3d) return 0.3;
-            const lv = b.levels ?? (b.type === "society" ? 6 : b.type === "commercial" ? 3 : 2);
-            return Math.min(8.5, Math.max(1.5, lv * 0.72));
+            return Math.min(60, Math.max(3, estimatedHeightFor(b)));
           };
 
           const orderedBuildings = [
@@ -789,17 +810,12 @@ function GoogleMapLayers({
               const sTris = triangulatePolygonXY(shadowXy);
               for (const idx of sTris) {
                 const p = shadowXy[idx];
-                if (p) pushColoredVert(triVerts, p[0], p[1], 0.06, [0.02, 0.04, 0.09, 0.36]);
+                if (p) pushColoredVert(triVerts, p[0], p[1], 0.06, [0, 0, 0, 0.3]);
               }
             }
 
-            const wallColor: Rgba = isSel ? [0.14, 0.12, 0.06, 0.78] : [0.08, 0.12, 0.19, 0.68];
-            const edgeColor: Rgba =
-              isSel && (snap.showMask || !snap.showFlux)
-                ? [0.83, 0.96, 0.42, 0.96]
-                : snap.showFlux
-                  ? [0.98, 0.72, 0.12, isSel ? 0.92 : 0.78]
-                  : [0.83, 0.96, 0.42, 0.75];
+            const wallColor: Rgba = isSel ? [0.16, 0.18, 0.18, 0.9] : [0.12, 0.13, 0.13, 0.7];
+            const edgeColor: Rgba = [0.83, 0.96, 0.48, isSel ? 0.95 : 0.55];
 
             appendExtrudedRoofBuilding(
               triVerts,
@@ -834,8 +850,8 @@ function GoogleMapLayers({
 
           if (snap.showPanels && snap.panelPolygons && snap.panelPolygons.length > 0) {
             const zPanel = selectedRoofHeight(sel) + (snap.is3d ? 0.35 : 0.25);
-            const panelFill: Rgba = [0.07, 0.24, 0.48, 0.94];
-            const panelBorder: Rgba = [0.83, 0.96, 0.42, 0.98];
+            const panelFill: Rgba = [0.04, 0.06, 0.08, 0.94];
+            const panelBorder: Rgba = [0.83, 0.96, 0.48, 0.4];
             for (const quad of snap.panelPolygons) {
               if (quad.length < 4) continue;
               const p0 = toLocalEnu(quad[0]![0], quad[0]![1], sel.lat, sel.lng);
@@ -963,8 +979,8 @@ function GoogleMapLayers({
           paths: [outerRing, innerHole],
           clickable: false,
           strokeWeight: 0,
-          fillColor: "#0c2c5e",
-          fillOpacity: 0.56,
+          fillColor: "#0e1111",
+          fillOpacity: 0.62,
           zIndex: 4,
           map,
         }),
@@ -974,18 +990,21 @@ function GoogleMapLayers({
         new google.maps.Polyline({
           path: [...innerHole, innerHole[0]!],
           clickable: false,
-          strokeColor: "#3b82f6",
-          strokeOpacity: 0.96,
-          strokeWeight: 2.5,
+          strokeColor: "#ffffff",
+          strokeOpacity: 0.5,
+          strokeWeight: 1.2,
           zIndex: 25,
           map,
         }),
       );
     }
 
-    // 2. Building-only 3D Roof Structures & Yellow-to-Orange Solar Flux clipped to focus square
-    const goldTriPaths: google.maps.LatLngLiteral[][] = [];
-    const peakYellowTriPaths: google.maps.LatLngLiteral[][] = [];
+    // 2. Roofs and the sun map, clipped to the focus square
+    const FLUX_STEPS = 12;
+    const fluxLayerPaths: google.maps.LatLngLiteral[][][] = Array.from(
+      { length: FLUX_STEPS },
+      () => [],
+    );
 
     for (const b of buildings) {
       const isSel = b.id === selected.id;
@@ -1009,8 +1028,8 @@ function GoogleMapLayers({
             ),
             clickable: false,
             strokeWeight: 0,
-            fillColor: "#020617",
-            fillOpacity: 0.38,
+            fillColor: "#000000",
+            fillOpacity: 0.3,
             zIndex: 7,
             map,
           }),
@@ -1020,49 +1039,35 @@ function GoogleMapLayers({
       const geoRing = xy.map(([x, y]) => fromLocalEnu(x, y, selected.lat, selected.lng));
 
       if (showFlux) {
-        // Warm amber-orange roof base strictly bounded to building structure
         const basePoly = new google.maps.Polygon({
           paths: geoRing,
           clickable: true,
-          strokeColor: isSel ? "#fde047" : "#fbbf24",
-          strokeOpacity: isSel ? 0.95 : 0.72,
-          strokeWeight: isSel ? 1.8 : 1.2,
-          fillColor: "#f97316",
-          fillOpacity: (isSel ? 0.5 : 0.42) + fluxIntensity * 0.2,
+          strokeColor: "#d4f57a",
+          strokeOpacity: isSel ? 0.95 : 0.55,
+          strokeWeight: isSel ? 1.6 : 1,
+          fillColor: "#d4f57a",
+          fillOpacity: FLUX_ALPHA_MIN,
           zIndex: isSel ? 16 : 9,
           map,
         });
         basePoly.addListener("click", () => selectRef.current(b.id));
         mvcOverlays.push(basePoly);
 
-        // Compute sunlit gold & bright yellow interior roof triangles for yellow-to-orange gradient
-        let minX = Infinity;
-        let maxX = -Infinity;
+        // Stack thin lime layers that each reach a little less far north: the tint builds
+        // up evenly towards the sunnier south edge, with no visible facets.
         let minY = Infinity;
         let maxY = -Infinity;
-        for (const [x, y] of xy) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
+        for (const [, y] of xy) {
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
         }
-        const tris = triangulatePolygonXY(xy);
-        for (let i = 0; i + 2 < tris.length; i += 3) {
-          const p0 = xy[tris[i]!]!;
-          const p1 = xy[tris[i + 1]!]!;
-          const p2 = xy[tris[i + 2]!]!;
-          const cx = (p0[0] + p1[0] + p2[0]) / 3;
-          const cy = (p0[1] + p1[1] + p2[1]) / 3;
-          const f = solarFluxFactor(cx, cy, minY, maxY, minX, maxX, fluxIntensity);
-          if (f >= 0.42) {
-            const triGeo = [
-              fromLocalEnu(p0[0], p0[1], selected.lat, selected.lng),
-              fromLocalEnu(p1[0], p1[1], selected.lat, selected.lng),
-              fromLocalEnu(p2[0], p2[1], selected.lat, selected.lng),
-            ];
-            if (f >= 0.64) peakYellowTriPaths.push(triGeo);
-            else goldTriPaths.push(triGeo);
-          }
+        for (let k = 0; k < FLUX_STEPS; k += 1) {
+          const cut = minY + (maxY - minY) * (1 - (k + 0.5) / FLUX_STEPS);
+          const part = clipPolygonBelowY(xy, cut);
+          if (part.length < 3) continue;
+          fluxLayerPaths[k]!.push(
+            part.map(([x, y]) => fromLocalEnu(x, y, selected.lat, selected.lng)),
+          );
         }
       }
 
@@ -1083,29 +1088,17 @@ function GoogleMapLayers({
       }
     }
 
-    if (goldTriPaths.length > 0) {
+    const fluxStepOpacity = (0.035 + 0.05 * fluxIntensity) * (12 / FLUX_STEPS);
+    for (const paths of fluxLayerPaths) {
+      if (paths.length === 0) continue;
       mvcOverlays.push(
         new google.maps.Polygon({
-          paths: goldTriPaths,
+          paths,
           clickable: false,
           strokeWeight: 0,
-          fillColor: "#facc15",
-          fillOpacity: 0.44 + fluxIntensity * 0.24,
+          fillColor: "#d4f57a",
+          fillOpacity: fluxStepOpacity,
           zIndex: 13,
-          map,
-        }),
-      );
-    }
-
-    if (peakYellowTriPaths.length > 0) {
-      mvcOverlays.push(
-        new google.maps.Polygon({
-          paths: peakYellowTriPaths,
-          clickable: false,
-          strokeWeight: 0,
-          fillColor: "#fef08a",
-          fillOpacity: 0.48 + fluxIntensity * 0.26,
-          zIndex: 14,
           map,
         }),
       );
@@ -1116,11 +1109,11 @@ function GoogleMapLayers({
         new google.maps.Polygon({
           paths: panelPolygons.map((ring) => ring.map(([lat, lng]) => ({ lat, lng }))),
           clickable: false,
-          strokeColor: "#d4f56a",
-          strokeOpacity: 0.95,
-          strokeWeight: 1,
-          fillColor: "#0f2e4d",
-          fillOpacity: 0.9,
+          strokeColor: "#d4f57a",
+          strokeOpacity: 0.4,
+          strokeWeight: 0.5,
+          fillColor: "#0b1114",
+          fillOpacity: 0.92,
           zIndex: 28,
           map,
         }),
