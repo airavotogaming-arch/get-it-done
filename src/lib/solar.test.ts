@@ -5,10 +5,12 @@ import {
   calc,
   defaultInputs,
   emiFor,
+  fitPanelsOnRoof,
   panelLayoutFor,
   polygonAreaM2,
   subsidyFor,
   buildingConfidence,
+  triangulatePolygonXY,
   type Building,
 } from "./solar";
 import { validateInstallerLead } from "./leads";
@@ -28,15 +30,16 @@ const building = (type: Building["type"], footprint = 164): Building => ({
 });
 
 describe("solar estimate formulas", () => {
-  it("uses building-type defaults and floor-based panel capacity", () => {
+  it("uses obstruction-aware roof defaults, tilted-row pitch, and demand-matched panel sizing", () => {
     const b = building("society");
     const r = calc(b, defaultInputs(b, DEFAULT_CONFIG), DEFAULT_CONFIG);
     expect(r.totalRoofArea).toBe(164);
-    expect(r.usablePercent).toBe(55);
-    expect(r.usableArea).toBeCloseTo(90.2, 6);
-    expect(r.maxPanels).toBe(Math.floor(90.2 / 2.2));
-    expect(r.panels).toBe(r.maxPanels);
-    expect(r.systemKw).toBeCloseTo((r.maxPanels * 540) / 1000, 6);
+    expect(r.usablePercent).toBe(45);
+    expect(r.usableArea).toBeCloseTo(73.8, 6);
+    expect(r.maxPanels).toBe(Math.floor(73.8 / DEFAULT_CONFIG.panelPitchAreaM2));
+    expect(r.panels).toBe(r.recommendedPanels);
+    expect(r.panels).toBeLessThanOrEqual(r.maxPanels);
+    expect(r.systemKw).toBeCloseTo((r.panels * DEFAULT_CONFIG.panelWatt) / 1000, 6);
   });
 
   it("returns a not-suitable result for a tiny roof", () => {
@@ -46,7 +49,7 @@ describe("solar estimate formulas", () => {
       DEFAULT_CONFIG,
     );
     expect(r.notSuitable).toBe(true);
-    expect(r.maxPanels).toBe(2);
+    expect(r.maxPanels).toBe(1);
   });
 
   it("clamps a panel slider value to maxPanels after usable percent changes", () => {
@@ -56,20 +59,53 @@ describe("solar estimate formulas", () => {
       { ...defaultInputs(b, DEFAULT_CONFIG), roofPct: 10, panels: 999 },
       DEFAULT_CONFIG,
     );
-    expect(r.maxPanels).toBe(Math.floor(16.4 / 2.2));
+    expect(r.maxPanels).toBe(Math.floor(16.4 / DEFAULT_CONFIG.panelPitchAreaM2));
     expect(r.panels).toBe(r.maxPanels);
   });
 
-  it("limits savings to consumption and flags an oversized low-bill system", () => {
+  it("sizes default panels to demand and flags oversized manual panel counts", () => {
     const b = building("society", 2000);
-    const r = calc(
+    const autoSized = calc(
       b,
       { ...defaultInputs(b, DEFAULT_CONFIG), bill: 500, roofPct: 55, panels: null },
+      DEFAULT_CONFIG,
+    );
+    expect(autoSized.panels).toBe(1);
+
+    const r = calc(
+      b,
+      { ...defaultInputs(b, DEFAULT_CONFIG), bill: 500, roofPct: 55, panels: 40 },
       DEFAULT_CONFIG,
     );
     expect(r.annualConsumptionKwh).toBe(600);
     expect(r.annualSavings).toBeLessThanOrEqual(6000);
     expect(r.oversized).toBe(true);
+  });
+
+  it("gives realistic Tarangan Towers society common-load panel counts and polygon fit", () => {
+    const tarangan = BUILDINGS.find((b) => b.id === "osm-355404285")!;
+    expect(tarangan).toBeDefined();
+    const inp = defaultInputs(tarangan, DEFAULT_CONFIG);
+    const r = calc(tarangan, inp, DEFAULT_CONFIG);
+    expect(r.maxPanels).toBeLessThanOrEqual(80);
+    expect(r.recommendedPanels).toBeGreaterThanOrEqual(20);
+    expect(r.recommendedPanels).toBeLessThanOrEqual(60);
+    const fit = fitPanelsOnRoof(tarangan, r.panels, inp.roofPct);
+    expect(fit.fittedCount).toBe(r.panels);
+    expect(fit.maxFitCount).toBeGreaterThanOrEqual(r.panels);
+  });
+
+  it("triangulates simple and concave polygons cleanly", () => {
+    const lShape: [number, number][] = [
+      [0, 0],
+      [4, 0],
+      [4, 2],
+      [2, 2],
+      [2, 4],
+      [0, 4],
+    ];
+    const tris = triangulatePolygonXY(lShape);
+    expect(tris.length).toBe((lShape.length - 2) * 3);
   });
 
   it("applies the official subsidy slabs for residential, society and commercial", () => {

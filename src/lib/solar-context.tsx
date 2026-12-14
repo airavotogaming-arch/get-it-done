@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { STRINGS, fmt, type Lang, type Strings } from "./i18n";
-import type { SolarResearchResult } from "./ai";
+import type { SolarResearchResult, SolarSizingResult } from "./ai";
 import {
   BUILDINGS,
   DEFAULT_CONFIG,
@@ -20,7 +20,7 @@ import {
   type SolarConfig,
 } from "./solar";
 
-const STORAGE_KEY = "sunroof-thane-state-v2";
+const STORAGE_KEY = "sunroof-thane-state-v3";
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
 
 interface PersistedState {
@@ -30,6 +30,7 @@ interface PersistedState {
   analyzed?: string[];
   selectedId?: string | null;
   liveBuildings?: Building[];
+  sizingMap?: Record<string, SolarSizingResult>;
 }
 
 interface SolarContextValue {
@@ -57,6 +58,8 @@ interface SolarContextValue {
   avgKwh: number;
   researchMap: Record<string, SolarResearchResult>;
   saveResearch: (id: string, result: SolarResearchResult) => void;
+  sizingMap: Record<string, SolarSizingResult>;
+  saveSizing: (id: string, result: SolarSizingResult) => void;
   downloadPdf: (buildingIds?: string[]) => Promise<void>;
   downloadCsv: (buildingIds?: string[]) => void;
 }
@@ -74,6 +77,7 @@ export function SolarProvider({ children }: { children: ReactNode }) {
   );
   const [inputs, setInputs] = useState<Record<string, Inputs>>({});
   const [researchMap, setResearchMap] = useState<Record<string, SolarResearchResult>>({});
+  const [sizingMap, setSizingMap] = useState<Record<string, SolarSizingResult>>({});
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -93,6 +97,9 @@ export function SolarProvider({ children }: { children: ReactNode }) {
         }
         if (Array.isArray(parsed.liveBuildings)) {
           setLiveBuildings(parsed.liveBuildings);
+        }
+        if (parsed.sizingMap && typeof parsed.sizingMap === "object") {
+          setSizingMap(parsed.sizingMap);
         }
         if (parsed.selectedId !== undefined) {
           setSelectedId(parsed.selectedId);
@@ -118,12 +125,13 @@ export function SolarProvider({ children }: { children: ReactNode }) {
         analyzed: Array.from(analyzed),
         selectedId,
         liveBuildings: liveBuildings.slice(0, 60),
+        sizingMap,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
     }
-  }, [hydrated, lang, cfg, inputs, analyzed, selectedId, liveBuildings]);
+  }, [hydrated, lang, cfg, inputs, analyzed, selectedId, liveBuildings, sizingMap]);
 
   const buildings = useMemo(() => {
     const byId = new Map<string, Building>();
@@ -197,6 +205,32 @@ export function SolarProvider({ children }: { children: ReactNode }) {
   const resetAllInputs = useCallback(() => setInputs({}), []);
   const saveResearch = useCallback((id: string, result: SolarResearchResult) => {
     setResearchMap((prev) => ({ ...prev, [id]: result }));
+  }, []);
+  const saveSizing = useCallback((id: string, result: SolarSizingResult) => {
+    setSizingMap((prev) => ({ ...prev, [id]: result }));
+    if (result.calibration) {
+      setResearchMap((prev) => {
+        if (prev[id]?.calibration) return prev;
+        return {
+          ...prev,
+          [id]: {
+            calibration: result.calibration,
+            peakMonthIdx: 3,
+            lowMonthIdx: 6,
+            avgDailyKwhM2: +(result.calibration!.annualGhiKwhM2 / 365).toFixed(2),
+            osmAddress: null,
+            landmarkTitle: null,
+            landmarkExtract: null,
+            aiSummary: result.reasoning,
+            sources: [
+              result.model,
+              "Open-Meteo Solar Archive (2025)",
+              "OpenStreetMap Roof Geometry",
+            ],
+          },
+        };
+      });
+    }
   }, []);
 
   const avgKwh = useMemo(
@@ -414,6 +448,8 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     avgKwh,
     researchMap,
     saveResearch,
+    sizingMap,
+    saveSizing,
     downloadPdf,
     downloadCsv,
   };

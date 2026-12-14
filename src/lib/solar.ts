@@ -13,8 +13,9 @@ export const PANEL_WATT_OPTIONS = [400, 450, 540, 550] as const;
  */
 export const DEFAULT_CONFIG = {
   note: "Verify against the latest official values before relying on an estimate.",
-  panelAreaM2: 2.2,
-  panelWatt: 540,
+  panelAreaM2: 2.58,
+  panelPitchAreaM2: 4.3,
+  panelWatt: 550,
   peakSunHours: 5.0,
   performanceRatio: 0.78,
   tariffResidential: 9,
@@ -37,9 +38,9 @@ export const DEFAULT_CONFIG = {
   subsidySocietyMaxKw: 500,
   // Share of yearly generation per month (Jan..Dec), with a visible Jun-Sep monsoon dip.
   monthlyShare: [0.088, 0.09, 0.103, 0.104, 0.102, 0.068, 0.053, 0.055, 0.07, 0.087, 0.089, 0.091],
-  // Legacy aliases kept for existing methodology/settings screens.
-  usableRoofFraction: 0.5,
-  areaPerKw: 2.2 / 0.54,
+  // Legacy & methodology display parameters (includes tilt shadow clearance + walkway per kW).
+  usableRoofFraction: 0.45,
+  areaPerKw: 4.3 / 0.55,
   irradianceKwhPerKw: 1825,
   costPerKw: 55000,
 } as const;
@@ -93,9 +94,13 @@ export function polygonCentroid(polygon: [number, number][]): [number, number] {
 
 export function estimateBaselineBill(type: BuildingType, footprintM2: number, levels = 1): number {
   const effectiveArea = footprintM2 * Math.max(1, Math.min(levels, 8));
-  if (type === "commercial") return Math.max(15000, Math.round((effectiveArea * 95) / 1000) * 1000);
-  if (type === "society") return Math.max(12000, Math.round((effectiveArea * 35) / 500) * 500);
-  return Math.max(2500, Math.round((footprintM2 * 22) / 100) * 100);
+  if (type === "commercial") return Math.max(18000, Math.round((effectiveArea * 85) / 1000) * 1000);
+  // Society solar offsets common-area loads (lifts, water pumps, corridor/compound lighting).
+  if (type === "society") {
+    const commonLoadBill = 11000 + Math.max(3, levels) * 1400 + footprintM2 * 3;
+    return Math.min(180000, Math.max(12000, Math.round(commonLoadBill / 500) * 500));
+  }
+  return Math.max(3000, Math.round((footprintM2 * 24) / 100) * 100);
 }
 
 export function estimateSuitability(footprintM2: number, vertices: number): number {
@@ -469,10 +474,11 @@ export function tariffFor(type: BuildingType, cfg: SolarConfig): number {
   return cfg.tariffResidential;
 }
 
-export function defaultRoofPercent(type: BuildingType): number {
-  if (type === "commercial") return 60;
-  if (type === "society") return 55;
-  return 50;
+export function defaultRoofPercent(type: BuildingType, levels = 3): number {
+  if (type === "commercial") return 50;
+  // High-rise housing societies lose significant terrace area to lift rooms, water tanks & stair headroom.
+  if (type === "society") return levels >= 8 ? 38 : 45;
+  return 55;
 }
 
 export function subsidyFor(type: BuildingType, kw: number, cfg: SolarConfig): number {
@@ -487,7 +493,7 @@ export function subsidyFor(type: BuildingType, kw: number, cfg: SolarConfig): nu
 
 export function defaultInputs(b: Building, cfg: SolarConfig): Inputs {
   return {
-    roofPct: defaultRoofPercent(b.type),
+    roofPct: defaultRoofPercent(b.type, b.levels),
     panels: null,
     panelWatt: cfg.panelWatt,
     subsidy: b.type !== "commercial",
@@ -527,6 +533,7 @@ export interface SiteSolarCalibration {
 export interface RoofPanelFit {
   panels: [number, number][][];
   fittedCount: number;
+  maxFitCount: number;
   rows: number;
   cols: number;
   roofAxisDeg: number;
@@ -541,7 +548,7 @@ export function calc(
 ) {
   const totalRoofArea = Math.max(0, b.footprint);
   const usablePercent = clamp(
-    Number.isFinite(inp.roofPct) ? inp.roofPct : defaultRoofPercent(b.type),
+    Number.isFinite(inp.roofPct) ? inp.roofPct : defaultRoofPercent(b.type, b.levels),
     0,
     100,
   );
@@ -551,18 +558,32 @@ export function calc(
   )
     ? (inp.panelWatt ?? cfg.panelWatt)
     : cfg.panelWatt;
-  const maxPanels = Math.floor(usableArea / cfg.panelAreaM2);
-  const requestedPanels = inp.panels ?? maxPanels;
-  const panels = clamp(Math.floor(requestedPanels), 0, maxPanels);
-  const systemKw = (panels * panelWatt) / 1000;
+  const effectivePitchM2 = Math.max(cfg.panelAreaM2, cfg.panelPitchAreaM2);
+  const areaMaxPanels = Math.floor(usableArea / effectivePitchM2);
+  const geomFitMax = b.polygon?.length
+    ? fitPanelsOnRoof(b, Math.max(1, areaMaxPanels), usablePercent).maxFitCount
+    : areaMaxPanels;
+  const maxPanels = Math.max(0, Math.min(areaMaxPanels, geomFitMax));
+
   const orientationFactor = orientationFactorFor(inp.orientation);
   const tiltFactor = tiltFactorFor(inp.roofTilt);
   const isCalibrated = Boolean(calibration && calibration.annualGhiKwhM2 > 0);
   const effectiveIrradiance = isCalibrated ? calibration!.annualGhiKwhM2 : cfg.peakSunHours * 365;
   const effectivePr = isCalibrated ? calibration!.tempDeratedPr : cfg.performanceRatio;
-  const annualKwh = systemKw * effectiveIrradiance * effectivePr * orientationFactor * tiltFactor;
   const tariff = tariffFor(b.type, cfg);
   const annualConsumptionKwh = tariff > 0 ? (Math.max(0, inp.bill) * 12) / tariff : 0;
+  const perPanelAnnualKwh =
+    (panelWatt / 1000) * effectiveIrradiance * effectivePr * orientationFactor * tiltFactor;
+  const demandMatchedPanels =
+    perPanelAnnualKwh > 0 && annualConsumptionKwh > 0
+      ? Math.max(1, Math.round(annualConsumptionKwh / perPanelAnnualKwh))
+      : maxPanels;
+  const recommendedPanels = maxPanels > 0 ? clamp(demandMatchedPanels, 1, maxPanels) : 0;
+
+  const requestedPanels = inp.panels ?? recommendedPanels;
+  const panels = clamp(Math.floor(requestedPanels), 0, maxPanels);
+  const systemKw = (panels * panelWatt) / 1000;
+  const annualKwh = systemKw * effectiveIrradiance * effectivePr * orientationFactor * tiltFactor;
   const netMetering = inp.netMetering ?? cfg.netMeteringDefault;
   const flow = annualSavingsForGeneration(
     annualKwh,
@@ -622,7 +643,11 @@ export function calc(
     usableArea,
     usablePercent,
     panelWatt,
+    effectivePitchM2,
+    areaMaxPanels,
+    geomFitMax,
     maxPanels,
+    recommendedPanels,
     panels,
     systemKw,
     annualKwh,
@@ -708,11 +733,72 @@ function pointInXYPolygon(x: number, y: number, poly: [number, number][]): boole
   return inside;
 }
 
-/** Places rectangular solar panels physically aligned to the building's longest roof edge. */
-export function fitPanelsOnRoof(b: Building, targetPanels: number, roofPct = 60): RoofPanelFit {
+/** Ear-clipping triangulation of a 2D polygon into vertex index triples for WebGL fill. */
+export function triangulatePolygonXY(pts: [number, number][]): number[] {
+  const n = pts.length;
+  if (n < 3) return [];
+  let signedArea = 0;
+  for (let i = 0; i < n; i++) {
+    const [x1, y1] = pts[i]!;
+    const [x2, y2] = pts[(i + 1) % n]!;
+    signedArea += x1 * y2 - x2 * y1;
+  }
+  const indices = Array.from({ length: n }, (_, i) => i);
+  if (signedArea < 0) indices.reverse();
+
+  const cross = (a: [number, number], b: [number, number], c: [number, number]) =>
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+
+  const pointInTri = (
+    p: [number, number],
+    a: [number, number],
+    b: [number, number],
+    c: [number, number],
+  ) => cross(a, b, p) >= 0 && cross(b, c, p) >= 0 && cross(c, a, p) >= 0;
+
+  const out: number[] = [];
+  let guard = 0;
+  while (indices.length > 3 && guard < n * n * 2) {
+    guard++;
+    let clipped = false;
+    for (let i = 0; i < indices.length; i++) {
+      const prevIdx = indices[(i - 1 + indices.length) % indices.length]!;
+      const currIdx = indices[i]!;
+      const nextIdx = indices[(i + 1) % indices.length]!;
+      const a = pts[prevIdx]!;
+      const b = pts[currIdx]!;
+      const c = pts[nextIdx]!;
+      if (cross(a, b, c) <= 1e-9) continue;
+
+      let containsOther = false;
+      for (let j = 0; j < indices.length; j++) {
+        const testIdx = indices[j]!;
+        if (testIdx === prevIdx || testIdx === currIdx || testIdx === nextIdx) continue;
+        if (pointInTri(pts[testIdx]!, a, b, c)) {
+          containsOther = true;
+          break;
+        }
+      }
+      if (!containsOther) {
+        out.push(prevIdx, currIdx, nextIdx);
+        indices.splice(i, 1);
+        clipped = true;
+        break;
+      }
+    }
+    if (!clipped) break;
+  }
+  if (indices.length === 3) {
+    out.push(indices[0]!, indices[1]!, indices[2]!);
+  }
+  return out;
+}
+
+/** Places rectangular solar panels physically aligned to the building's longest roof edge with Thane tilt clearance. */
+export function fitPanelsOnRoof(b: Building, targetPanels: number, roofPct = 45): RoofPanelFit {
   const outline = footprintPolygon(b);
-  if (outline.length < 3 || targetPanels <= 0) {
-    return { panels: [], fittedCount: 0, rows: 0, cols: 0, roofAxisDeg: 0 };
+  if (outline.length < 3) {
+    return { panels: [], fittedCount: 0, maxFitCount: 0, rows: 0, cols: 0, roofAxisDeg: 0 };
   }
 
   const mLat = 111320;
@@ -755,29 +841,38 @@ export function fitPanelsOnRoof(b: Building, targetPanels: number, roofPct = 60)
     if (v > maxV) maxV = v;
   }
 
-  // Standard 540–550Wp module (~2.28m × 1.13m) + parapet setback & service aisle
-  const panelW = 1.15;
+  // Standard 540–550Wp module (1.13m × 2.28m) + 19.2°N Thane tilt row shadow gap & walkways (~4.3 m²/panel)
+  const panelW = 1.13;
   const panelH = 2.28;
-  const gapU = 0.25;
-  const gapV = 0.45;
-  const setback = roofPct < 40 ? 1.4 : 0.85;
+  const gapU = 0.22;
+  const gapV = 0.92;
+  const setback = roofPct < 42 ? 1.35 : 0.95;
   const stepU = panelW + gapU;
   const stepV = panelH + gapV;
-
-  const limit = Math.min(Math.max(0, Math.floor(targetPanels)), 1800);
-  const panels: [number, number][][] = [];
-  const rowSet = new Set<number>();
-  const colSet = new Set<number>();
 
   const cosB = Math.cos(axisAngle);
   const sinB = Math.sin(axisAngle);
 
+  interface Candidate {
+    corners: [number, number][];
+    rowIdx: number;
+    colIdx: number;
+    distFromCenter: number;
+  }
+  const candidates: Candidate[] = [];
+  const centerU = (minU + maxU) / 2;
+  const centerV = (minV + maxV) / 2;
+
   let rowIdx = 0;
-  for (let v = minV + setback; v + panelH <= maxV - setback && panels.length < limit; v += stepV) {
+  for (
+    let v = minV + setback;
+    v + panelH <= maxV - setback && candidates.length < 1800;
+    v += stepV
+  ) {
     let colIdx = 0;
     for (
       let u = minU + setback;
-      u + panelW <= maxU - setback && panels.length < limit;
+      u + panelW <= maxU - setback && candidates.length < 1800;
       u += stepU
     ) {
       const cornersUV: [number, number][] = [
@@ -798,19 +893,44 @@ export function fitPanelsOnRoof(b: Building, targetPanels: number, roofPct = 60)
           const y = cu * sinB + cv * cosB;
           return [+(b.lat + y / mLat).toFixed(6), +(b.lng + x / mLng).toFixed(6)];
         });
-        panels.push(latLngCorners);
-        rowSet.add(rowIdx);
-        colSet.add(colIdx);
+        candidates.push({
+          corners: latLngCorners,
+          rowIdx,
+          colIdx,
+          distFromCenter: Math.hypot(cx - centerU, cy - centerV),
+        });
       }
       colIdx++;
     }
     rowIdx++;
   }
 
+  // Apply usable obstacle factor (lift shaft, water tanks, chiller zone) to compute realistic physical max fit
+  const maxFitCount = Math.min(
+    candidates.length,
+    Math.max(0, Math.round(candidates.length * clamp(roofPct / 65, 0.35, 1))),
+  );
+  const limit = Math.min(Math.max(0, Math.floor(targetPanels)), maxFitCount);
+
+  // Place panels symmetrically around prime outer/upper bays (avoiding likely central lift/tank core on towers)
+  const ordered =
+    b.type === "society" && candidates.length > 16
+      ? [...candidates].sort((a, z) => z.distFromCenter - a.distFromCenter)
+      : candidates;
+  const chosen = ordered.slice(0, limit);
+
+  const rowSet = new Set<number>();
+  const colSet = new Set<number>();
+  for (const item of chosen) {
+    rowSet.add(item.rowIdx);
+    colSet.add(item.colIdx);
+  }
+
   const normalizedDeg = ((Math.round((axisAngle * 180) / Math.PI) % 180) + 180) % 180;
   return {
-    panels,
-    fittedCount: panels.length,
+    panels: chosen.map((c) => c.corners),
+    fittedCount: chosen.length,
+    maxFitCount,
     rows: rowSet.size,
     cols: colSet.size,
     roofAxisDeg: normalizedDeg,

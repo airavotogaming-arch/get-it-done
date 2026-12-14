@@ -84,6 +84,33 @@ const ResearchRequestSchema = z.object({
   lang: z.enum(["en", "mr"]),
 });
 
+const SizingRequestSchema = z.object({
+  buildingId: z.string().trim().min(1).max(120),
+  buildingName: z.string().trim().min(1).max(160),
+  locality: z.string().trim().min(1).max(120),
+  lat: z.number().min(18.7).max(19.6),
+  lng: z.number().min(72.6).max(73.4),
+  buildingType: z.enum(["residential", "commercial", "society"]),
+  levels: z.number().int().min(1).max(80),
+  footprintM2: z.number().positive().max(250000),
+  polygonVertices: z.number().int().min(3).max(500),
+  roofAxisDeg: z.number().min(0).max(360),
+  physicalMaxPanels: z.number().int().min(0).max(5000),
+  panelWatt: z.number().int().min(300).max(700),
+  tariffInrPerKwh: z.number().positive().max(50),
+  baselineMonthlyBillInr: z.number().nonnegative().max(10000000),
+  lang: z.enum(["en", "mr"]),
+});
+
+const GroqSizingOutputSchema = z.object({
+  recommendedPanels: z.coerce.number().finite(),
+  usableRoofPct: z.coerce.number().finite(),
+  estimatedMonthlyBillInr: z.coerce.number().finite(),
+  obstaclesNote: z.string().trim().min(2).max(400),
+  loadProfile: z.string().trim().min(2).max(240),
+  reasoning: z.string().trim().min(8).max(800),
+});
+
 async function resolveGroqApiKey(): Promise<string> {
   const fromEnv = process.env["GROQ_API_KEY"]?.trim();
   if (fromEnv) return fromEnv;
@@ -317,23 +344,28 @@ async function fetchWikipediaSummary(
 async function callGroqNonStreaming(
   apiKey: string,
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
-): Promise<string> {
+  options?: { jsonMode?: boolean; maxTokens?: number },
+): Promise<{ content: string; model: string } | null> {
   for (const model of [PRIMARY_MODEL, FALLBACK_MODEL]) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 14000);
     try {
+      const payload: Record<string, unknown> = {
+        model,
+        messages,
+        temperature: options?.jsonMode ? 0.15 : 0.3,
+        max_tokens: options?.maxTokens ?? 700,
+      };
+      if (options?.jsonMode && model === PRIMARY_MODEL) {
+        payload["response_format"] = { type: "json_object" };
+      }
       const res = await fetch(GROQ_API_URL, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: 0.3,
-          max_tokens: 460,
-        }),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
       if (!res.ok) continue;
@@ -342,14 +374,25 @@ async function callGroqNonStreaming(
       };
       const raw = json.choices?.[0]?.message?.content ?? "";
       const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-      if (cleaned) return cleaned;
+      if (cleaned) return { content: cleaned, model };
     } catch {
       // try fallback
     } finally {
       clearTimeout(timer);
     }
   }
-  return "";
+  return null;
+}
+
+function extractJsonObject(raw: string): unknown | null {
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+  try {
+    return JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    return null;
+  }
 }
 
 async function handleSolarAdvisorStream(request: Request): Promise<Response> {
@@ -564,7 +607,7 @@ async function handleSolarResearch(request: Request): Promise<Response> {
       .filter(Boolean)
       .join("\n");
 
-    aiSummary = await callGroqNonStreaming(apiKey, [
+    const groqRes = await callGroqNonStreaming(apiKey, [
       {
         role: "system",
         content:
@@ -572,6 +615,7 @@ async function handleSolarResearch(request: Request): Promise<Response> {
       },
       { role: "user", content: prompt },
     ]);
+    aiSummary = groqRes?.content ?? "";
   }
 
   return jsonResponse({
@@ -592,6 +636,112 @@ async function handleSolarResearch(request: Request): Promise<Response> {
   });
 }
 
+async function handleSolarSizing(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ error: "Forbidden origin" }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const parsed = SizingRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ error: "Invalid sizing parameters" }, 400);
+  }
+
+  const d = parsed.data;
+  const apiKey = await resolveGroqApiKey();
+  if (!apiKey) {
+    return jsonResponse({ error: "AI_NOT_CONFIGURED" }, 503);
+  }
+
+  const meteo = await fetchOpenMeteo2025(d.lat, d.lng);
+  const cal = meteo?.calibration ?? null;
+  const irradiance = cal?.annualGhiKwhM2 ?? 1825;
+  const pr = cal?.tempDeratedPr ?? 0.78;
+  const kwhPerPanelYr = Math.round((d.panelWatt / 1000) * irradiance * pr);
+
+  const langRule =
+    d.lang === "mr"
+      ? "Write obstaclesNote, loadProfile, and reasoning strictly in natural Marathi (मराठी) Devanagari script."
+      : "Write obstaclesNote, loadProfile, and reasoning in concise, factual English.";
+
+  const systemPrompt = [
+    "You are SunRoof Thane's Senior Solar Structural & Load Sizing Engineer.",
+    "Given an OpenStreetMap building in Thane, Maharashtra (19.2°N) and physical polygon panel-fit bounds, output realistic rooftop solar panel sizing—NEVER blindly fill 100% of gross roof area unless daytime HVAC load justifies it.",
+    "Indian rooftop engineering rules (using 540–550Wp panels, ~2 panels per kW, ~80–100 sq.ft./kW = ~4.3 m²/panel with tilt shadow gap):",
+    "- Housing societies (apartment towers): Solar connects to the society common-area meter (lifts, water pumps, lobby & compound lighting), NOT flat-by-flat residential meters. A typical 7–15 floor tower society needs 18–25 kW (32–46 panels; common bill ~₹22,000–₹40,000/month), and larger 16+ floor/multi-wing societies need 25–40 kW, after deducting lift machine rooms, overhead RCC water tanks, staircase headroom, and 1.35m parapet setbacks (typically 32–42% net usable roof).",
+    "- Commercial malls/hospitals/offices: Heavy daytime HVAC/chillers justify filling up to the usable obstacle-free roof maximum (~42–55% usable after AHU/chiller/cooling-tower deductions).",
+    "- Individual residential houses/bungalows: Typical 2–6 kW (4–12 panels, household bill ~₹3,000–₹10,000/month) within usable roof (~45–60%).",
+    langRule,
+    "Return ONLY one compact valid JSON object (keep all string values concise, under 180 characters each) with exact keys:",
+    `{"recommendedPanels": number, "usableRoofPct": number, "estimatedMonthlyBillInr": number, "obstaclesNote": string, "loadProfile": string, "reasoning": string}`,
+  ].join("\n");
+
+  const userPrompt = [
+    `Building: ${d.buildingName} (${d.locality}, Thane)`,
+    `Category: ${d.buildingType} | Floors: ${d.levels} | Gross Roof Footprint: ${Math.round(d.footprintM2)} m² (${d.polygonVertices} polygon vertices, roof axis ${d.roofAxisDeg}°)`,
+    `Physical Geometry Ceiling (with 4.3 m²/panel tilt shadow spacing & parapet setback): ${d.physicalMaxPanels} × ${d.panelWatt}W panels max`,
+    `Measured 2025 Solar Yield: ~${kwhPerPanelYr} kWh/panel/year (GHI ${irradiance} kWh/m², thermal PR ${pr})`,
+    `MSEDCL Tariff: ₹${d.tariffInrPerKwh}/kWh | Baseline bill reference: ₹${Math.round(d.baselineMonthlyBillInr)}/mo`,
+    `Return JSON with realistic usableRoofPct (15..75), nonzero estimatedMonthlyBillInr (>2000), and recommendedPanels (integer 1..${Math.max(1, d.physicalMaxPanels)}).`,
+  ].join("\n");
+
+  const groqRes = await callGroqNonStreaming(
+    apiKey,
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    { jsonMode: true, maxTokens: 1600 },
+  );
+
+  if (!groqRes) {
+    return jsonResponse({ error: "AI_UPSTREAM_FAILED", calibration: cal }, 502);
+  }
+
+  const rawObj = extractJsonObject(groqRes.content);
+  const validated = GroqSizingOutputSchema.safeParse(rawObj);
+  if (!validated.success) {
+    return jsonResponse({ error: "AI_INVALID_SCHEMA", calibration: cal }, 502);
+  }
+
+  const usableRoofPct = Math.round(Math.min(75, Math.max(15, validated.data.usableRoofPct)));
+  const maxForUsable = Math.max(
+    1,
+    Math.min(
+      d.physicalMaxPanels > 0 ? d.physicalMaxPanels : 1,
+      Math.floor((d.footprintM2 * (usableRoofPct / 100)) / 4.3),
+    ),
+  );
+  const recommendedPanels =
+    d.physicalMaxPanels <= 0
+      ? 0
+      : Math.round(Math.min(maxForUsable, Math.max(1, validated.data.recommendedPanels)));
+  const recommendedKw = +((recommendedPanels * d.panelWatt) / 1000).toFixed(2);
+  const estimatedMonthlyBillInr =
+    Math.round(Math.min(5000000, Math.max(1500, validated.data.estimatedMonthlyBillInr)) / 100) *
+    100;
+
+  return jsonResponse({
+    buildingId: d.buildingId,
+    recommendedPanels,
+    recommendedKw,
+    physicalMaxPanels: d.physicalMaxPanels,
+    usableRoofPct,
+    estimatedMonthlyBillInr,
+    obstaclesNote: validated.data.obstaclesNote,
+    loadProfile: validated.data.loadProfile,
+    reasoning: validated.data.reasoning,
+    model: groqRes.model,
+    calibration: cal,
+  });
+}
+
 export async function handleApiRequest(request: Request): Promise<Response | null> {
   const url = new URL(request.url);
   if (url.pathname === "/api/solar-advisor" && request.method === "POST") {
@@ -599,6 +749,9 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   }
   if (url.pathname === "/api/solar-research" && request.method === "POST") {
     return handleSolarResearch(request);
+  }
+  if (url.pathname === "/api/solar-sizing" && request.method === "POST") {
+    return handleSolarSizing(request);
   }
   return null;
 }

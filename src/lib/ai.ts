@@ -46,6 +46,20 @@ export interface SolarResearchResult {
   sources: string[];
 }
 
+export interface SolarSizingResult {
+  buildingId: string;
+  recommendedPanels: number;
+  recommendedKw: number;
+  physicalMaxPanels: number;
+  usableRoofPct: number;
+  estimatedMonthlyBillInr: number;
+  obstaclesNote: string;
+  loadProfile: string;
+  reasoning: string;
+  model: string;
+  calibration: SiteSolarCalibration | null;
+}
+
 export async function streamSolarAdvisor(
   params: {
     question: string;
@@ -141,4 +155,39 @@ export async function fetchSolarResearch(
   }
 
   return (await res.json()) as SolarResearchResult;
+}
+
+export async function fetchSolarSizing(
+  params: {
+    buildingId: string;
+    buildingName: string;
+    locality: string;
+    lat: number;
+    lng: number;
+    buildingType: "residential" | "commercial" | "society";
+    levels: number;
+    footprintM2: number;
+    polygonVertices: number;
+    roofAxisDeg: number;
+    physicalMaxPanels: number;
+    panelWatt: number;
+    tariffInrPerKwh: number;
+    baselineMonthlyBillInr: number;
+    lang: "en" | "mr";
+  },
+  signal?: AbortSignal | undefined,
+): Promise<SolarSizingResult> {
+  const res = await fetch("/api/solar-sizing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `HTTP_${res.status}`);
+  }
+
+  return (await res.json()) as SolarSizingResult;
 }

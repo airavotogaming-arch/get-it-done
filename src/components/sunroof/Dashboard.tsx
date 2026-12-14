@@ -11,6 +11,7 @@ import {
   Check,
   Clock,
   FileDown,
+  Focus,
   Globe,
   HelpCircle,
   Layers,
@@ -36,6 +37,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { fmt } from "@/lib/i18n";
+import { fetchSolarSizing } from "@/lib/ai";
 import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
 import {
   calc,
@@ -84,22 +86,28 @@ function DashboardContent() {
     setSelectedId,
     analyzed,
     markAnalyzed,
+    inputs,
     inputsFor,
     patchInputs,
     totalMwh,
     researchMap,
+    sizingMap,
+    saveSizing,
     downloadPdf,
   } = useSolar();
 
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
-  const [mapType, setMapType] = useState<"hybrid" | "roadmap">("hybrid");
+  const [mapType, setMapType] = useState<"satellite" | "roadmap">("satellite");
   const [is3d, setIs3d] = useState(true);
   const [heading, setHeading] = useState(25);
   const [showFlux, setShowFlux] = useState(true);
+  const [showFocus, setShowFocus] = useState(true);
   const [showMask, setShowMask] = useState(true);
   const [showPanels, setShowPanels] = useState(true);
   const [fluxMonth, setFluxMonth] = useState(2); // March peak default
   const [showHints, setShowHints] = useState(true);
+  const [sizingLoadingId, setSizingLoadingId] = useState<string | null>(null);
+  const [sizingError, setSizingError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -114,6 +122,7 @@ function DashboardContent() {
   const selected = buildings.find((b) => b.id === selectedId) ?? null;
   const inp = selected ? inputsFor(selected) : null;
   const research = selected ? researchMap[selected.id] : undefined;
+  const sizing = selected ? sizingMap[selected.id] : undefined;
   const calibration = research?.calibration;
   const res = useMemo(
     () => (selected && inp ? calc(selected, inp, cfg, calibration ?? undefined) : null),
@@ -123,6 +132,99 @@ function DashboardContent() {
     () => (selected && res && inp ? fitPanelsOnRoof(selected, res.panels, inp.roofPct) : null),
     [selected, res, inp],
   );
+  const maxRoofFit = useMemo(
+    () => (selected ? fitPanelsOnRoof(selected, 1800, 65) : null),
+    [selected],
+  );
+
+  const runGroqSizing = useCallback(
+    async (b: Building, forceApply = false, signal?: AbortSignal) => {
+      const currentRes = calc(b, inputsFor(b), cfg);
+      const geomCeiling = Math.max(currentRes.maxPanels, fitPanelsOnRoof(b, 1800, 65).maxFitCount);
+      setSizingLoadingId(b.id);
+      setSizingError(null);
+      try {
+        const result = await fetchSolarSizing(
+          {
+            buildingId: b.id,
+            buildingName: b.name,
+            locality: lang === "mr" ? b.localityMr : b.locality,
+            lat: b.lat,
+            lng: b.lng,
+            buildingType: b.type,
+            levels: Math.max(1, b.levels ?? 3),
+            footprintM2: b.footprint,
+            polygonVertices: b.polygon?.length ?? 4,
+            roofAxisDeg: maxRoofFit?.roofAxisDeg ?? 0,
+            physicalMaxPanels: geomCeiling,
+            panelWatt: currentRes.panelWatt,
+            tariffInrPerKwh: currentRes.tariff,
+            baselineMonthlyBillInr: b.bill,
+            lang,
+          },
+          signal,
+        );
+        saveSizing(b.id, result);
+        if (forceApply || inputs[b.id]?.panels == null) {
+          patchInputs(b.id, {
+            roofPct: result.usableRoofPct,
+            panels: result.recommendedPanels,
+            bill: result.estimatedMonthlyBillInr,
+          });
+        }
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setSizingError(t.aiError);
+        }
+      } finally {
+        setSizingLoadingId((cur) => (cur === b.id ? null : cur));
+      }
+    },
+    [cfg, inputs, inputsFor, lang, maxRoofFit?.roofAxisDeg, patchInputs, saveSizing, t.aiError],
+  );
+
+  const autoSizedRef = useRef<Set<string>>(new Set());
+  const fetchedFocusRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!selected) return;
+    if (sizingMap[selected.id] || autoSizedRef.current.has(selected.id)) return;
+    const target = selected;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      autoSizedRef.current.add(target.id);
+      void runGroqSizing(target, false, controller.signal);
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [selected, sizingMap, runGroqSizing]);
+
+  // Quietly fetch neighboring OSM building roof structures inside the focus square
+  useEffect(() => {
+    if (!selected) return;
+    const areaKey = `${selected.lat.toFixed(3)},${selected.lng.toFixed(3)}`;
+    if (fetchedFocusRef.current.has(areaKey)) return;
+    fetchedFocusRef.current.add(areaKey);
+    let cancelled = false;
+    const box = {
+      south: Math.max(19.14, selected.lat - 0.0014),
+      west: Math.max(72.92, selected.lng - 0.0014),
+      north: Math.min(19.31, selected.lat + 0.0014),
+      east: Math.min(73.04, selected.lng + 0.0014),
+    };
+    void fetchOsmBuildingsInBounds({ data: box })
+      .then((found) => {
+        if (!cancelled && found.length > 0) addBuildings(found);
+      })
+      .catch(() => {
+        // Silent background enhancement; manual "Load roofs here" still handles errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, addBuildings]);
 
   const fluxIntensity = useMemo(() => {
     const shares =
@@ -275,10 +377,12 @@ function DashboardContent() {
           buildings={visible}
           analyzed={analyzed}
           selectedId={selectedId}
+          selectedPanelCount={res?.panels}
           mapType={mapType}
           is3d={is3d}
           heading={heading}
           showFlux={showFlux}
+          showFocus={showFocus}
           showMask={showMask}
           showPanels={showPanels}
           fluxIntensity={fluxIntensity}
@@ -292,13 +396,19 @@ function DashboardContent() {
           onReady={handleMapReady}
         />
 
-        {/* Left Vertical Layer Dock (matching reference Flux / Mask / 3D / Panels rail) */}
+        {/* Left Vertical Layer Dock (matching reference Flux / Focus / Mask / 3D / Panels rail) */}
         <div className="glass pointer-events-auto absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl p-1.5 lg:left-4">
           <LayerDockButton
             active={showFlux}
             icon={Sun}
             label={t.layerFlux}
             onClick={() => setShowFlux((v) => !v)}
+          />
+          <LayerDockButton
+            active={showFocus}
+            icon={Focus}
+            label={t.layerFocus}
+            onClick={() => setShowFocus((v) => !v)}
           />
           <LayerDockButton
             active={showMask}
@@ -322,10 +432,10 @@ function DashboardContent() {
             }}
           />
           <LayerDockButton
-            active={mapType === "hybrid"}
+            active={mapType === "satellite"}
             icon={Layers}
             label={t.layerSatellite}
-            onClick={() => setMapType((m) => (m === "hybrid" ? "roadmap" : "hybrid"))}
+            onClick={() => setMapType((m) => (m === "satellite" ? "roadmap" : "satellite"))}
           />
           <LayerDockButton
             active={showPanels}
@@ -340,7 +450,7 @@ function DashboardContent() {
       <div className="relative z-10 flex flex-col gap-3 p-3 pb-20 lg:pointer-events-none lg:fixed lg:inset-y-0 lg:left-16 lg:right-0 lg:justify-between lg:p-4">
         {/* Top Bar */}
         <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
-          <div className="relative min-w-[200px] flex-1 lg:max-w-[280px] xl:max-w-xs">
+          <div className="relative min-w-[200px] flex-1 lg:ml-[68px] lg:max-w-[270px] xl:max-w-xs">
             <div className="glass pointer-events-auto flex h-10 items-center gap-2 rounded-full px-3.5">
               <Search className="size-4 shrink-0 text-muted-foreground" />
               <input
@@ -501,9 +611,9 @@ function DashboardContent() {
         {/* Middle Area: Right Floating Inspector Panel */}
         <div className="flex min-h-0 flex-1 items-start justify-end">
           {res && selected && inp ? (
-            <aside className="glass no-scrollbar pointer-events-auto flex w-full flex-col gap-4 rounded-2xl p-4 lg:max-h-[calc(100vh-148px)] lg:w-[368px] lg:overflow-y-auto">
-              {/* Building Identity Header */}
-              <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
+            <aside className="glass pointer-events-auto flex w-full flex-col overflow-hidden rounded-2xl p-4 lg:max-h-[calc(100vh-148px)] lg:w-[376px]">
+              {/* Pinned Building Identity Header */}
+              <div className="flex shrink-0 items-start justify-between gap-2 border-b border-border pb-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <Building2 className="size-4 shrink-0 text-primary" />
@@ -554,347 +664,426 @@ function DashboardContent() {
                 </Button>
               </div>
 
-              {/* Clean 4-Row Solar Insights (matching reference right-panel top block) */}
-              <div className="space-y-2 border-b border-border pb-3 text-xs">
-                <InsightRow
-                  icon={Sun}
-                  label={t.insightSunshine}
-                  value={fmt(sunshineHours)}
-                  accent
-                />
-                <InsightRow
-                  icon={Maximize}
-                  label={t.insightRoofArea}
-                  value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)}`}
-                />
-                <InsightRow
-                  icon={LayoutGrid}
-                  label={t.insightMaxPanels}
-                  value={fmt(res.maxPanels)}
-                />
-                <InsightRow icon={Leaf} label={t.insightCo2} value={fmt(res.co2)} />
-              </div>
-
-              {/* STEP 0: BUILDING INSIGHTS (Gauges + Panel fit + Details) */}
-              {step === 0 && (
-                <div className="space-y-4">
-                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
-                    <span>{t.showPanelsOnRoof}</span>
-                    <Switch checked={showPanels} onCheckedChange={setShowPanels} />
-                  </label>
-
-                  {/* Dual Circular Gauges matching Screenshot 1 & 3 */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <GaugeCard
-                      title={t.panelCountGauge}
-                      pct={res.maxPanels > 0 ? (res.panels / res.maxPanels) * 100 : 0}
-                      value={`${res.panels}/${res.maxPanels}`}
-                      icon={LayoutGrid}
-                      tone="lime"
-                    />
-                    <GaugeCard
-                      title={t.energyOutputGauge}
-                      pct={Math.min(100, res.billCover * 100)}
-                      value={`${fmt(res.yearlyKwh)} kWh`}
-                      icon={Zap}
-                      tone="emerald"
-                    />
-                  </div>
-
-                  <Control label={t.panelCount} value={String(res.panels)}>
-                    <Slider
-                      min={1}
-                      max={Math.max(1, res.maxPanels)}
-                      step={1}
-                      value={[Math.min(Math.max(1, res.panels), Math.max(1, res.maxPanels))]}
-                      onValueChange={([v]) => patchInputs(selected.id, { panels: v ?? null })}
-                    />
-                  </Control>
-
-                  <Control label={t.roofPct} value={`${inp.roofPct}%`}>
-                    <Slider
-                      min={10}
-                      max={90}
-                      step={5}
-                      value={[inp.roofPct]}
-                      onValueChange={([v]) =>
-                        patchInputs(selected.id, { roofPct: v ?? inp.roofPct, panels: null })
-                      }
-                    />
-                  </Control>
-
-                  <BuildingDetailsCard
-                    building={selected}
-                    result={res}
-                    className="border-border/70 bg-background/40"
-                    labels={{
-                      details: t.details,
-                      floors: t.floors,
-                      height: t.height,
-                      roof: t.roofType,
-                      confidence: t.confidence,
-                      shading: t.shading,
-                      dataQuality: t.dataQuality,
-                      osm: "OSM ID",
-                    }}
+              {/* Scrollable Inspector Body */}
+              <div className="no-scrollbar mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto pr-0.5">
+                {/* Clean 4-Row Solar Insights */}
+                <div className="space-y-2 border-b border-border pb-3 text-xs">
+                  <InsightRow
+                    icon={Sun}
+                    label={t.insightSunshine}
+                    value={fmt(sunshineHours)}
+                    accent
                   />
+                  <InsightRow
+                    icon={Maximize}
+                    label={t.insightRoofArea}
+                    value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)} m²`}
+                  />
+                  <InsightRow
+                    icon={LayoutGrid}
+                    label={t.insightMaxPanels}
+                    value={`${fmt(res.maxPanels)} (${fmt((res.maxPanels * res.panelWatt) / 1000, 1)} kW)`}
+                  />
+                  <InsightRow icon={Leaf} label={t.insightCo2} value={fmt(res.co2)} />
                 </div>
-              )}
 
-              {/* STEP 1: DATA LAYERS (Mask Roof + Solar Flux month scrubber + Orientation/Tilt) */}
-              {step === 1 && (
-                <div className="space-y-4">
-                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
-                    <span>{t.maskRoofToggle}</span>
-                    <Switch checked={showMask} onCheckedChange={setShowMask} />
-                  </label>
+                {/* STEP 0: BUILDING INSIGHTS (Groq AI Sizing + Gauges + Panel fit + Details) */}
+                {step === 0 && (
+                  <div className="space-y-4">
+                    {/* Live Groq AI Roof & Load Sizing Card */}
+                    <div className="rounded-xl border border-primary/30 bg-primary/10 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-bold text-primary">
+                          {sizingLoadingId === selected.id ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="size-3.5" />
+                          )}
+                          {t.aiSizingTitle}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={sizingLoadingId === selected.id}
+                          onClick={() => void runGroqSizing(selected, true)}
+                          className="rounded-md bg-primary/20 px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/30 disabled:opacity-50"
+                        >
+                          {t.aiSizingRun}
+                        </button>
+                      </div>
 
-                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
-                    <span>{t.layerFlux}</span>
-                    <Switch checked={showFlux} onCheckedChange={setShowFlux} />
-                  </label>
+                      {sizingLoadingId === selected.id ? (
+                        <p className="mt-1.5 text-[11px] text-muted-foreground">
+                          {t.aiSizingLoading}
+                        </p>
+                      ) : sizing ? (
+                        <div className="mt-2 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="font-bold text-foreground tabular-nums">
+                              {t.aiSizingApplied}: {sizing.recommendedPanels} × {res.panelWatt}W (
+                              {sizing.recommendedKw.toFixed(1)} kW)
+                            </span>
+                            {res.panels !== res.maxPanels && res.maxPanels > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => patchInputs(selected.id, { panels: res.maxPanels })}
+                                className="text-[11px] font-medium text-primary underline-offset-2 hover:underline"
+                              >
+                                {t.aiSizingMaxRoof} ({res.maxPanels})
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-muted-foreground">
+                            {sizing.reasoning}
+                          </p>
+                          <div className="grid grid-cols-1 gap-1 pt-0.5 text-[10px] text-muted-foreground">
+                            <div>
+                              <span className="font-semibold text-foreground/80">
+                                {t.aiSizingObstacles}:
+                              </span>{" "}
+                              {sizing.obstaclesNote}
+                            </div>
+                            <div>
+                              <span className="font-semibold text-foreground/80">
+                                {t.aiSizingDemand}:
+                              </span>{" "}
+                              {sizing.loadProfile} (₹{fmt(sizing.estimatedMonthlyBillInr)}/mo)
+                            </div>
+                          </div>
+                        </div>
+                      ) : sizingError ? (
+                        <p className="mt-1.5 text-[11px] text-warning">{sizingError}</p>
+                      ) : null}
+                    </div>
 
-                  <div className="rounded-xl border border-border bg-background/45 p-3">
+                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                      <span>{t.showPanelsOnRoof}</span>
+                      <Switch checked={showPanels} onCheckedChange={setShowPanels} />
+                    </label>
+
+                    {/* Dual Circular Gauges */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <GaugeCard
+                        title={t.panelCountGauge}
+                        pct={res.maxPanels > 0 ? (res.panels / res.maxPanels) * 100 : 0}
+                        value={`${res.panels}/${res.maxPanels}`}
+                        icon={LayoutGrid}
+                        tone="lime"
+                      />
+                      <GaugeCard
+                        title={t.energyOutputGauge}
+                        pct={Math.min(100, res.billCover * 100)}
+                        value={`${fmt(res.yearlyKwh)} kWh`}
+                        icon={Zap}
+                        tone="emerald"
+                      />
+                    </div>
+
                     <Control
-                      label={t.solarFluxLabel}
-                      value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} kWh`}
+                      label={t.panelCount}
+                      value={`${res.panels} (${res.systemKw.toFixed(1)} kW)`}
                     >
                       <Slider
-                        min={0}
-                        max={11}
+                        min={1}
+                        max={Math.max(1, res.maxPanels)}
                         step={1}
-                        value={[fluxMonth]}
-                        onValueChange={([v]) => setFluxMonth(v ?? 2)}
+                        value={[Math.min(Math.max(1, res.panels), Math.max(1, res.maxPanels))]}
+                        onValueChange={([v]) => patchInputs(selected.id, { panels: v ?? null })}
                       />
                     </Control>
-                    <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
-                      <span>{monthLabels[0]}</span>
-                      <span>{monthLabels[4]}</span>
-                      <span>{monthLabels[6]}</span>
-                      <span>{monthLabels[11]}</span>
-                    </div>
-                  </div>
 
-                  <Control
-                    label={t.orientation}
-                    value={
-                      t[inp.orientation === "east-west" ? "eastWest" : (inp.orientation ?? "south")]
-                    }
-                  >
-                    <select
-                      value={inp.orientation ?? "south"}
-                      onChange={(e) =>
-                        patchInputs(selected.id, {
-                          orientation: e.target.value as "south" | "east-west" | "north",
-                        })
-                      }
-                      className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
-                    >
-                      <option value="south">{t.south}</option>
-                      <option value="east-west">{t.eastWest}</option>
-                      <option value="north">{t.north}</option>
-                    </select>
-                  </Control>
+                    <Control label={t.roofPct} value={`${inp.roofPct}%`}>
+                      <Slider
+                        min={10}
+                        max={90}
+                        step={5}
+                        value={[inp.roofPct]}
+                        onValueChange={([v]) =>
+                          patchInputs(selected.id, { roofPct: v ?? inp.roofPct, panels: null })
+                        }
+                      />
+                    </Control>
 
-                  <Control label={t.tilt} value={`${inp.roofTilt ?? 20}°`}>
-                    <Slider
-                      min={0}
-                      max={45}
-                      step={1}
-                      value={[inp.roofTilt ?? 20]}
-                      onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
+                    <BuildingDetailsCard
+                      building={selected}
+                      result={res}
+                      className="border-border/70 bg-background/40"
+                      labels={{
+                        details: t.details,
+                        floors: t.floors,
+                        height: t.height,
+                        roof: t.roofType,
+                        confidence: t.confidence,
+                        shading: t.shading,
+                        dataQuality: t.dataQuality,
+                        osm: "OSM ID",
+                      }}
                     />
-                  </Control>
-
-                  <div className="rounded-xl border border-border bg-background/45 p-3 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-foreground">{t.gridFitLabel}</span>
-                      <span className="font-bold text-primary tabular-nums">
-                        {panelFit?.fittedCount ?? res.panels} ({panelFit?.rows ?? 0}×
-                        {panelFit?.cols ?? 0})
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      {t.roofAxisLabel}: {panelFit?.roofAxisDeg ?? 0}° · {t.panelSpecLabel}
-                    </p>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* STEP 2: CREATE SOLAR ARRAY (Sizing, Savings, Charts & Panel Layout) */}
-              {step === 2 && (
-                <div className="space-y-4">
-                  <Control label={t.bill} value={`₹${fmt(inp.bill)}`}>
-                    <Slider
-                      min={500}
-                      max={Math.max(selected.bill * 2, 10000)}
-                      step={selected.bill > 20000 ? 1000 : 100}
-                      value={[inp.bill]}
-                      onValueChange={([v]) => patchInputs(selected.id, { bill: v ?? inp.bill })}
-                    />
-                  </Control>
+                {/* STEP 1: DATA LAYERS (Mask Roof + Solar Flux month scrubber + Orientation/Tilt) */}
+                {step === 1 && (
+                  <div className="space-y-4">
+                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                      <span>{t.maskRoofToggle}</span>
+                      <Switch checked={showMask} onCheckedChange={setShowMask} />
+                    </label>
 
-                  <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
-                    <select
-                      value={res.panelWatt}
-                      onChange={(e) =>
-                        patchInputs(selected.id, {
-                          panelWatt: Number(e.target.value),
-                          panels: null,
-                        })
+                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                      <span>{t.layerFlux}</span>
+                      <Switch checked={showFlux} onCheckedChange={setShowFlux} />
+                    </label>
+
+                    <div className="rounded-xl border border-border bg-background/45 p-3">
+                      <Control
+                        label={t.solarFluxLabel}
+                        value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} kWh`}
+                      >
+                        <Slider
+                          min={0}
+                          max={11}
+                          step={1}
+                          value={[fluxMonth]}
+                          onValueChange={([v]) => setFluxMonth(v ?? 2)}
+                        />
+                      </Control>
+                      <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
+                        <span>{monthLabels[0]}</span>
+                        <span>{monthLabels[4]}</span>
+                        <span>{monthLabels[6]}</span>
+                        <span>{monthLabels[11]}</span>
+                      </div>
+                    </div>
+
+                    <Control
+                      label={t.orientation}
+                      value={
+                        t[
+                          inp.orientation === "east-west"
+                            ? "eastWest"
+                            : (inp.orientation ?? "south")
+                        ]
                       }
-                      className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
                     >
-                      {PANEL_WATT_OPTIONS.map((watt) => (
-                        <option key={watt} value={watt}>
-                          {watt} W
-                        </option>
-                      ))}
-                    </select>
-                  </Control>
+                      <select
+                        value={inp.orientation ?? "south"}
+                        onChange={(e) =>
+                          patchInputs(selected.id, {
+                            orientation: e.target.value as "south" | "east-west" | "north",
+                          })
+                        }
+                        className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                      >
+                        <option value="south">{t.south}</option>
+                        <option value="east-west">{t.eastWest}</option>
+                        <option value="north">{t.north}</option>
+                      </select>
+                    </Control>
 
-                  <div className="space-y-2.5">
-                    <label className="flex items-center justify-between gap-3 text-sm">
-                      <span>
-                        {t.subsidy}
-                        <span className="ml-2 text-xs text-muted-foreground tabular-nums">
-                          −₹{fmt(res.subsidy)}
+                    <Control label={t.tilt} value={`${inp.roofTilt ?? 20}°`}>
+                      <Slider
+                        min={0}
+                        max={45}
+                        step={1}
+                        value={[inp.roofTilt ?? 20]}
+                        onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
+                      />
+                    </Control>
+
+                    <div className="rounded-xl border border-border bg-background/45 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground">{t.gridFitLabel}</span>
+                        <span className="font-bold text-primary tabular-nums">
+                          {panelFit?.fittedCount ?? res.panels} ({panelFit?.rows ?? 0}×
+                          {panelFit?.cols ?? 0})
                         </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {t.roofAxisLabel}: {panelFit?.roofAxisDeg ?? 0}° · {t.panelSpecLabel}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* STEP 2: CREATE SOLAR ARRAY (Sizing, Savings, Charts & Panel Layout) */}
+                {step === 2 && (
+                  <div className="space-y-4">
+                    <Control label={t.bill} value={`₹${fmt(inp.bill)}`}>
+                      <Slider
+                        min={500}
+                        max={Math.max(selected.bill * 2, 10000)}
+                        step={selected.bill > 20000 ? 1000 : 100}
+                        value={[inp.bill]}
+                        onValueChange={([v]) => patchInputs(selected.id, { bill: v ?? inp.bill })}
+                      />
+                    </Control>
+
+                    <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
+                      <select
+                        value={res.panelWatt}
+                        onChange={(e) =>
+                          patchInputs(selected.id, {
+                            panelWatt: Number(e.target.value),
+                            panels: null,
+                          })
+                        }
+                        className="h-9 w-full rounded-lg border border-input bg-background px-2 text-sm"
+                      >
+                        {PANEL_WATT_OPTIONS.map((watt) => (
+                          <option key={watt} value={watt}>
+                            {watt} W
+                          </option>
+                        ))}
+                      </select>
+                    </Control>
+
+                    <div className="space-y-2.5">
+                      <label className="flex items-center justify-between gap-3 text-sm">
+                        <span>
+                          {t.subsidy}
+                          <span className="ml-2 text-xs text-muted-foreground tabular-nums">
+                            −₹{fmt(res.subsidy)}
+                          </span>
+                        </span>
+                        <Switch
+                          checked={inp.subsidy}
+                          onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-3 text-sm">
+                        <span>{t.netMetering}</span>
+                        <Switch
+                          checked={inp.netMetering ?? cfg.netMeteringDefault}
+                          onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <Stat
+                        icon={Wallet}
+                        label={t.annualSavings}
+                        value={`₹${fmt(res.annualSavings)}`}
+                      />
+                      <Stat
+                        icon={Clock}
+                        label={t.payback}
+                        value={`${fmt(res.payback, 1)} ${t.years}`}
+                      />
+                      <Stat icon={PiggyBank} label={t.netCost} value={`₹${fmt(res.netCost)}`} />
+                      <Stat
+                        icon={TrendingUp}
+                        label={t.net25}
+                        value={`₹${fmt(res.cumulative[25] ?? 0)}`}
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs">
+                      <BarChart3
+                        className={cn(
+                          "size-4",
+                          res.billCover > 1 ? "text-warning" : "text-primary",
+                        )}
+                      />
+                      <span className="font-bold tabular-nums">
+                        <CountUp value={res.billCover * 100} />%
                       </span>
-                      <Switch
-                        checked={inp.subsidy}
-                        onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
-                      />
-                    </label>
-                    <label className="flex items-center justify-between gap-3 text-sm">
-                      <span>{t.netMetering}</span>
-                      <Switch
-                        checked={inp.netMetering ?? cfg.netMeteringDefault}
-                        onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
-                      />
-                    </label>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <Stat
-                      icon={Wallet}
-                      label={t.annualSavings}
-                      value={`₹${fmt(res.annualSavings)}`}
-                    />
-                    <Stat
-                      icon={Clock}
-                      label={t.payback}
-                      value={`${fmt(res.payback, 1)} ${t.years}`}
-                    />
-                    <Stat icon={PiggyBank} label={t.netCost} value={`₹${fmt(res.netCost)}`} />
-                    <Stat
-                      icon={TrendingUp}
-                      label={t.net25}
-                      value={`₹${fmt(res.cumulative[25] ?? 0)}`}
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs">
-                    <BarChart3
-                      className={cn("size-4", res.billCover > 1 ? "text-warning" : "text-primary")}
-                    />
-                    <span className="font-bold tabular-nums">
-                      <CountUp value={res.billCover * 100} />%
-                    </span>
-                    <span className="text-muted-foreground">{t.billCover}</span>
-                  </div>
-
-                  {res.oversized && (
-                    <p className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-                      {t.oversizedWarning}
-                    </p>
-                  )}
-
-                  <div className="rounded-xl border border-border bg-background/45 p-3">
-                    <div className="mb-2 text-xs font-semibold text-muted-foreground">
-                      {t.monthlyGeneration}
+                      <span className="text-muted-foreground">{t.billCover}</span>
                     </div>
-                    <div className="h-28">
-                      <MonthlyBars values={res.monthly} labels={monthLabels} />
+
+                    {res.oversized && (
+                      <p className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
+                        {t.oversizedWarning}
+                      </p>
+                    )}
+
+                    <div className="rounded-xl border border-border bg-background/45 p-3">
+                      <div className="mb-2 text-xs font-semibold text-muted-foreground">
+                        {t.monthlyGeneration}
+                      </div>
+                      <div className="h-28">
+                        <MonthlyBars values={res.monthly} labels={monthLabels} />
+                      </div>
                     </div>
+
+                    <div className="rounded-xl border border-border bg-background/45 p-3">
+                      <div className="mb-1 text-xs font-semibold text-muted-foreground">
+                        {t.savings25}
+                      </div>
+                      <div className="h-32">
+                        <SavingsArea
+                          values={res.cumulative}
+                          breakEven={res.breakEvenYear}
+                          label={breakLabel}
+                        />
+                      </div>
+                    </div>
+
+                    <PanelLayoutPreview
+                      count={res.panels}
+                      label={t.panelLayout}
+                      className="border-border/70 bg-background/40"
+                    />
+
+                    <details className="rounded-xl border border-border bg-background/40 p-3 text-xs">
+                      <summary className="cursor-pointer font-semibold text-primary">
+                        {t.howCalculated}
+                      </summary>
+                      <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
+                        <li>
+                          {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² ×{" "}
+                          {res.usablePercent}%
+                        </li>
+                        <li>
+                          {t.assumptionPanel}: {res.panelWatt} W, ~{res.effectivePitchM2} m²/panel
+                        </li>
+                        <li>
+                          {t.assumptionSun}: {fmt(res.effectiveIrradiance)} ×{" "}
+                          {res.effectivePr.toFixed(2)} PR × {res.orientationFactor} orient
+                        </li>
+                        <li>
+                          {t.assumptionTariff}: ₹{res.tariff}/kWh
+                        </li>
+                      </ul>
+                    </details>
                   </div>
+                )}
 
-                  <div className="rounded-xl border border-border bg-background/45 p-3">
-                    <div className="mb-1 text-xs font-semibold text-muted-foreground">
-                      {t.savings25}
-                    </div>
-                    <div className="h-32">
-                      <SavingsArea
-                        values={res.cumulative}
-                        breakEven={res.breakEvenYear}
-                        label={breakLabel}
-                      />
-                    </div>
+                {/* STEP 3: AI ADVISOR, EMI & INSTALLER QUOTES */}
+                {step === 3 && (
+                  <div className="space-y-4">
+                    <SolarAdvisor
+                      building={selected}
+                      inputs={inp}
+                      result={res}
+                      panelFit={panelFit}
+                      variant="card"
+                      className="border-border/70 bg-background/45 p-3.5"
+                    />
+                    <EmiCalculator
+                      principal={res.netCost}
+                      savings={res.annualSavings / 12}
+                      title={t.emiTitle}
+                      rateLabel={t.interestRate}
+                      monthsLabel={t.loanMonths}
+                      emiLabel={t.monthlyEmi}
+                      compareLabel={t.monthlySavings}
+                      className="border-border/70 bg-background/40"
+                    />
+                    <InstallerQuoteForm
+                      building={selected}
+                      title={t.installerQuotes}
+                      nameLabel={t.yourName}
+                      phoneLabel={t.phone}
+                      emailLabel={t.email}
+                      messageLabel={t.message}
+                      submitLabel={t.submit}
+                      successLabel={t.quoteSuccess}
+                      className="border-border/70 bg-background/40"
+                    />
                   </div>
-
-                  <PanelLayoutPreview
-                    count={res.panels}
-                    label={t.panelLayout}
-                    className="border-border/70 bg-background/40"
-                  />
-
-                  <details className="rounded-xl border border-border bg-background/40 p-3 text-xs">
-                    <summary className="cursor-pointer font-semibold text-primary">
-                      {t.howCalculated}
-                    </summary>
-                    <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
-                      <li>
-                        {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² × {res.usablePercent}%
-                      </li>
-                      <li>
-                        {t.assumptionPanel}: {res.panelWatt} W, {cfg.panelAreaM2} m²
-                      </li>
-                      <li>
-                        {t.assumptionSun}: {fmt(res.effectiveIrradiance)} ×{" "}
-                        {res.effectivePr.toFixed(2)} PR × {res.orientationFactor} orient
-                      </li>
-                      <li>
-                        {t.assumptionTariff}: ₹{res.tariff}/kWh
-                      </li>
-                    </ul>
-                  </details>
-                </div>
-              )}
-
-              {/* STEP 3: AI ADVISOR, EMI & INSTALLER QUOTES */}
-              {step === 3 && (
-                <div className="space-y-4">
-                  <SolarAdvisor
-                    building={selected}
-                    inputs={inp}
-                    result={res}
-                    panelFit={panelFit}
-                    variant="card"
-                    className="border-border/70 bg-background/45 p-3.5"
-                  />
-                  <EmiCalculator
-                    principal={res.netCost}
-                    savings={res.annualSavings / 12}
-                    title={t.emiTitle}
-                    rateLabel={t.interestRate}
-                    monthsLabel={t.loanMonths}
-                    emiLabel={t.monthlyEmi}
-                    compareLabel={t.monthlySavings}
-                    className="border-border/70 bg-background/40"
-                  />
-                  <InstallerQuoteForm
-                    building={selected}
-                    title={t.installerQuotes}
-                    nameLabel={t.yourName}
-                    phoneLabel={t.phone}
-                    emailLabel={t.email}
-                    messageLabel={t.message}
-                    submitLabel={t.submit}
-                    successLabel={t.quoteSuccess}
-                    className="border-border/70 bg-background/40"
-                  />
-                </div>
-              )}
+                )}
+              </div>
             </aside>
           ) : (
             <div className="glass pointer-events-auto rounded-2xl p-4 text-sm text-muted-foreground">

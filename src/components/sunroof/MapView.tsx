@@ -6,7 +6,12 @@ import {
   useApiLoadingStatus,
   useMap,
 } from "@vis.gl/react-google-maps";
-import { estimatedHeightFor, footprintPolygon, type Building } from "@/lib/solar";
+import {
+  estimatedHeightFor,
+  footprintPolygon,
+  triangulatePolygonXY,
+  type Building,
+} from "@/lib/solar";
 
 export const THANE_CENTER: google.maps.LatLngLiteral = { lat: 19.2024, lng: 72.9642 };
 
@@ -28,10 +33,12 @@ interface Props {
   buildings: Building[];
   analyzed: Set<string>;
   selectedId: string | null;
-  mapType: "hybrid" | "roadmap";
+  selectedPanelCount?: number | undefined;
+  mapType: "satellite" | "hybrid" | "roadmap";
   is3d: boolean;
   heading: number;
   showFlux: boolean;
+  showFocus: boolean;
   showMask: boolean;
   showPanels: boolean;
   fluxIntensity: number;
@@ -52,11 +59,17 @@ interface CallbackProps {
   onReady: (controller: MapController) => void;
 }
 
+type Rgba = [number, number, number, number];
+
 function zoomForFootprint(footprintM2: number): number {
   if (footprintM2 >= 8000) return 18;
   if (footprintM2 >= 1800) return 18.6;
   if (footprintM2 >= 500) return 19.2;
-  return 19.8;
+  return 19.7;
+}
+
+function focusHalfBoxMeters(footprintM2: number): number {
+  return Math.max(72, Math.min(160, Math.sqrt(Math.max(50, footprintM2)) * 2.3));
 }
 
 function MapBridge({ is3d, heading, onReady, onMapClick }: CallbackProps) {
@@ -128,7 +141,12 @@ function worldPoint(lat: number, lng: number, zoom: number) {
   };
 }
 
-function markerContent(building: Building, selected: boolean, done: boolean) {
+function markerContent(
+  building: Building,
+  selected: boolean,
+  done: boolean,
+  selectedPanelCount?: number,
+) {
   const container = document.createElement("div");
   container.className = "sr-google-marker-content";
   const marker = document.createElement("span");
@@ -137,13 +155,16 @@ function markerContent(building: Building, selected: boolean, done: boolean) {
     "--progress",
     `${done ? Math.max(0, Math.min(100, building.suitability)) * 3.6 : 0}deg`,
   );
-  marker.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="${selected ? "#141414" : "#f2f2f2"}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/></svg>`;
+  marker.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${selected ? 13 : 18}" height="${selected ? 13 : 18}" viewBox="0 0 24 24" fill="none" stroke="${selected ? "#d4f56a" : "#f2f2f2"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/></svg>`;
   container.append(marker);
 
   if (selected) {
     const label = document.createElement("span");
     label.className = "sr-roof-label";
-    label.textContent = `${building.footprint.toFixed(0)} m² roof`;
+    label.textContent =
+      selectedPanelCount !== undefined
+        ? `${building.footprint.toFixed(0)} m² · ${selectedPanelCount}p`
+        : `${building.footprint.toFixed(0)} m² roof`;
     container.append(label);
   }
   return container;
@@ -154,11 +175,12 @@ function createGoogleMarker(
   selected: boolean,
   done: boolean,
   onSelect: (id: string) => void,
+  selectedPanelCount?: number,
 ) {
   const marker = new google.maps.marker.AdvancedMarkerElement({
     position: { lat: building.lat, lng: building.lng },
     title: building.name,
-    content: markerContent(building, selected, done),
+    content: markerContent(building, selected, done, selectedPanelCount),
     anchorLeft: "-50%",
     anchorTop: "-50%",
     zIndex: selected ? 1000 : done ? 200 : 100,
@@ -167,34 +189,265 @@ function createGoogleMarker(
   return marker;
 }
 
+interface OverlayGeometrySnapshot {
+  buildings: Building[];
+  selectedId: string | null;
+  is3d: boolean;
+  showFlux: boolean;
+  showFocus: boolean;
+  showMask: boolean;
+  showPanels: boolean;
+  fluxIntensity: number;
+  panelPolygons?: [number, number][][] | undefined;
+}
+
+function toLocalEnu(
+  lat: number,
+  lng: number,
+  anchorLat: number,
+  anchorLng: number,
+): [number, number] {
+  const mLat = 111320;
+  const mLng = 111320 * Math.cos((anchorLat * Math.PI) / 180);
+  return [(lng - anchorLng) * mLng, (lat - anchorLat) * mLat];
+}
+
+/** Sutherland-Hodgman polygon clip against axis-aligned square [-halfM, +halfM]. */
+function clipPolygonToSquare(poly: [number, number][], halfM: number): [number, number][] {
+  if (poly.length < 3) return [];
+  const edges: Array<{
+    inside: (p: [number, number]) => boolean;
+    intersect: (a: [number, number], b: [number, number]) => [number, number];
+  }> = [
+    {
+      inside: (p) => p[0] >= -halfM,
+      intersect: ([ax, ay], [bx, by]) => {
+        const t = (-halfM - ax) / (bx - ax || 1e-9);
+        return [-halfM, ay + t * (by - ay)];
+      },
+    },
+    {
+      inside: (p) => p[0] <= halfM,
+      intersect: ([ax, ay], [bx, by]) => {
+        const t = (halfM - ax) / (bx - ax || 1e-9);
+        return [halfM, ay + t * (by - ay)];
+      },
+    },
+    {
+      inside: (p) => p[1] >= -halfM,
+      intersect: ([ax, ay], [bx, by]) => {
+        const t = (-halfM - ay) / (by - ay || 1e-9);
+        return [ax + t * (bx - ax), -halfM];
+      },
+    },
+    {
+      inside: (p) => p[1] <= halfM,
+      intersect: ([ax, ay], [bx, by]) => {
+        const t = (halfM - ay) / (by - ay || 1e-9);
+        return [ax + t * (bx - ax), halfM];
+      },
+    },
+  ];
+
+  let out = poly;
+  for (const edge of edges) {
+    if (out.length === 0) break;
+    const input = out;
+    out = [];
+    let s = input[input.length - 1]!;
+    for (const e of input) {
+      if (edge.inside(e)) {
+        if (!edge.inside(s)) out.push(edge.intersect(s, e));
+        out.push(e);
+      } else if (edge.inside(s)) {
+        out.push(edge.intersect(s, e));
+      }
+      s = e;
+    }
+  }
+  return out;
+}
+
+function pushColoredVert(buf: number[], x: number, y: number, z: number, c: Rgba) {
+  buf.push(x, y, z, c[0], c[1], c[2], c[3]);
+}
+
+function pushColoredQuad(
+  buf: number[],
+  p0: [number, number],
+  p1: [number, number],
+  p2: [number, number],
+  p3: [number, number],
+  z: number,
+  c: Rgba,
+) {
+  pushColoredVert(buf, p0[0], p0[1], z, c);
+  pushColoredVert(buf, p1[0], p1[1], z, c);
+  pushColoredVert(buf, p2[0], p2[1], z, c);
+  pushColoredVert(buf, p0[0], p0[1], z, c);
+  pushColoredVert(buf, p2[0], p2[1], z, c);
+  pushColoredVert(buf, p3[0], p3[1], z, c);
+}
+
+function pushColoredLine(
+  buf: number[],
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  c: Rgba,
+) {
+  pushColoredVert(buf, ax, ay, az, c);
+  pushColoredVert(buf, bx, by, bz, c);
+}
+
+function solarFluxVertexColor(
+  x: number,
+  y: number,
+  minY: number,
+  maxY: number,
+  minX: number,
+  maxX: number,
+  intensity: number,
+  isSelected: boolean,
+): Rgba {
+  const spanY = Math.max(2, maxY - minY);
+  const spanX = Math.max(2, maxX - minX);
+  // Southern / sunward ridge faces glow intense yellow; north/outer edges warm to orange.
+  const southT = Math.max(0, Math.min(1, 1 - (y - minY) / spanY));
+  const ridgeT = Math.max(0, Math.min(1, 1 - Math.abs((x - (minX + maxX) / 2) / (spanX * 0.65))));
+  const f = Math.max(0, Math.min(1, (0.64 * southT + 0.36 * ridgeT) * (0.45 + 0.55 * intensity)));
+  const alpha = (isSelected ? 0.62 : 0.56) + intensity * 0.24;
+
+  // Ramp: warm orange (#f97316) -> golden yellow (#facc15) -> bright peak yellow (#fef08a)
+  if (f >= 0.55) {
+    const t = (f - 0.55) / 0.45;
+    return [1.0, 0.8 + t * 0.16, 0.06 + t * 0.22, alpha];
+  }
+  const t = f / 0.55;
+  return [0.96 + t * 0.04, 0.43 + t * 0.37, 0.04 + t * 0.02, alpha];
+}
+
+function appendExtrudedRoofBuilding(
+  fillBuf: number[],
+  lineBuf: number[],
+  xy: [number, number][],
+  roofZ: number,
+  wallColor: Rgba,
+  edgeColor: Rgba,
+  intensity: number,
+  isSelected: boolean,
+  is3d: boolean,
+  drawFlux: boolean,
+) {
+  if (xy.length < 3) return;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of xy) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+
+  // Subtle 3D building mass walls anchored at ground z=0 up to roofZ
+  if (is3d && roofZ > 0.4) {
+    for (let i = 0; i < xy.length; i += 1) {
+      const a = xy[i]!;
+      const b = xy[(i + 1) % xy.length]!;
+      pushColoredVert(fillBuf, a[0], a[1], 0.05, wallColor);
+      pushColoredVert(fillBuf, b[0], b[1], 0.05, wallColor);
+      pushColoredVert(fillBuf, b[0], b[1], roofZ, wallColor);
+
+      pushColoredVert(fillBuf, a[0], a[1], 0.05, wallColor);
+      pushColoredVert(fillBuf, b[0], b[1], roofZ, wallColor);
+      pushColoredVert(fillBuf, a[0], a[1], roofZ, wallColor);
+    }
+  }
+
+  if (drawFlux) {
+    const tris = triangulatePolygonXY(xy);
+    for (const idx of tris) {
+      const p = xy[idx];
+      if (!p) continue;
+      const c = solarFluxVertexColor(p[0], p[1], minY, maxY, minX, maxX, intensity, isSelected);
+      pushColoredVert(fillBuf, p[0], p[1], roofZ + 0.04, c);
+    }
+  }
+
+  // Crisp roof structure border on the roof plane
+  for (let i = 0; i < xy.length; i += 1) {
+    const a = xy[i]!;
+    const b = xy[(i + 1) % xy.length]!;
+    pushColoredLine(lineBuf, a[0], a[1], roofZ + 0.08, b[0], b[1], roofZ + 0.08, edgeColor);
+  }
+}
+
 function GoogleMapLayers({
   buildings,
   analyzed,
   selectedId,
+  selectedPanelCount,
   is3d,
   heading,
   showFlux,
+  showFocus,
   showMask,
+  showPanels,
   fluxIntensity,
+  panelPolygons,
   onSelect,
 }: Pick<
   Props,
   | "buildings"
   | "analyzed"
   | "selectedId"
+  | "selectedPanelCount"
   | "is3d"
   | "heading"
   | "showFlux"
+  | "showFocus"
   | "showMask"
+  | "showPanels"
   | "fluxIntensity"
+  | "panelPolygons"
   | "onSelect"
 >) {
   const map = useMap();
   const selectRef = useRef(onSelect);
   const cameraRef = useRef({ is3d, heading });
   const prevSelectedIdRef = useRef<string | null>(null);
+  const [webglOverlayActive, setWebglOverlayActive] = useState(false);
+  const overlayRef = useRef<google.maps.WebGLOverlayView | null>(null);
+  const snapshotRef = useRef<OverlayGeometrySnapshot>({
+    buildings,
+    selectedId,
+    is3d,
+    showFlux,
+    showFocus,
+    showMask,
+    showPanels,
+    fluxIntensity,
+    panelPolygons,
+  });
+
   selectRef.current = onSelect;
   cameraRef.current = { is3d, heading };
+  snapshotRef.current = {
+    buildings,
+    selectedId,
+    is3d,
+    showFlux,
+    showFocus,
+    showMask,
+    showPanels,
+    fluxIntensity,
+    panelPolygons,
+  };
 
   // Markers & clustering
   useEffect(() => {
@@ -212,6 +465,7 @@ function GoogleMapLayers({
           building.id === selectedId,
           analyzed.has(building.id),
           (id) => selectRef.current(id),
+          building.id === selectedId ? selectedPanelCount : undefined,
         ),
       }));
     const clusterMarkers: google.maps.marker.AdvancedMarkerElement[] = [];
@@ -281,7 +535,7 @@ function GoogleMapLayers({
       for (const cluster of clusterMarkers) cluster.map = null;
       for (const item of markers) item.marker.map = null;
     };
-  }, [map, buildings, analyzed, selectedId]);
+  }, [map, buildings, analyzed, selectedId, selectedPanelCount]);
 
   // Camera focus on selected building while preserving 3D tilt & heading
   useEffect(() => {
@@ -298,26 +552,359 @@ function GoogleMapLayers({
     });
   }, [map, buildings, selectedId]);
 
-  // Roof Mask + Solar Flux Heatmap + 3D Drop-Shadow Polygons
+  // Native WebGLOverlayView: cool blue outer spotlight dim + yellow-to-orange 3D roof flux + fitted panels
   useEffect(() => {
-    if (!map) return;
+    if (!map || typeof google.maps.WebGLOverlayView !== "function") return;
+    let overlay: google.maps.WebGLOverlayView | null = null;
+    let program: WebGLProgram | null = null;
+    let vbo: WebGLBuffer | null = null;
+    let aPosLoc = -1;
+    let aColorLoc = -1;
+    let uMvpLoc: WebGLUniformLocation | null = null;
+
+    const compileShader = (gl: WebGLRenderingContext, type: number, src: string) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+
+    try {
+      overlay = new google.maps.WebGLOverlayView();
+      overlayRef.current = overlay;
+
+      overlay.onContextRestored = ({ gl }) => {
+        const vs = compileShader(
+          gl,
+          gl.VERTEX_SHADER,
+          `uniform mat4 u_mvp;
+           attribute vec3 a_pos;
+           attribute vec4 a_color;
+           varying vec4 v_color;
+           void main() {
+             v_color = a_color;
+             gl_Position = u_mvp * vec4(a_pos, 1.0);
+           }`,
+        );
+        const fs = compileShader(
+          gl,
+          gl.FRAGMENT_SHADER,
+          `precision mediump float;
+           varying vec4 v_color;
+           void main() { gl_FragColor = v_color; }`,
+        );
+        if (!vs || !fs) return;
+        const prog = gl.createProgram();
+        if (!prog) return;
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return;
+        program = prog;
+        aPosLoc = gl.getAttribLocation(prog, "a_pos");
+        aColorLoc = gl.getAttribLocation(prog, "a_color");
+        uMvpLoc = gl.getUniformLocation(prog, "u_mvp");
+        vbo = gl.createBuffer();
+        setWebglOverlayActive(true);
+      };
+
+      overlay.onContextLost = () => {
+        program = null;
+        vbo = null;
+        setWebglOverlayActive(false);
+      };
+
+      overlay.onDraw = ({ gl, transformer }) => {
+        if (!program || !vbo || aPosLoc < 0 || aColorLoc < 0 || !uMvpLoc) return;
+        const snap = snapshotRef.current;
+        const sel =
+          snap.buildings.find((b) => b.id === snap.selectedId) ?? snap.buildings[0] ?? null;
+        if (!sel) return;
+
+        const mvp = transformer.fromLatLngAltitude({
+          lat: sel.lat,
+          lng: sel.lng,
+          altitude: 0,
+        });
+
+        const STRIDE = 7 * 4; // x, y, z, r, g, b, a
+        gl.useProgram(program);
+        gl.uniformMatrix4fv(uMvpLoc, false, mvp);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.disable(gl.DEPTH_TEST);
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.enableVertexAttribArray(aPosLoc);
+        gl.enableVertexAttribArray(aColorLoc);
+        gl.vertexAttribPointer(aPosLoc, 3, gl.FLOAT, false, STRIDE, 0);
+        gl.vertexAttribPointer(aColorLoc, 4, gl.FLOAT, false, STRIDE, 3 * 4);
+
+        const flushBuffer = (verts: number[], mode: number) => {
+          if (verts.length === 0) return;
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.DYNAMIC_DRAW);
+          gl.drawArrays(mode, 0, verts.length / 7);
+        };
+
+        const halfBox = focusHalfBoxMeters(sel.footprint);
+        const triVerts: number[] = [];
+        const lineVerts: number[] = [];
+
+        // 1. Geographic Focus Spotlight: cool deep-blue dim outside the focus square
+        if (snap.showFocus) {
+          const outer = 3200;
+          const blueDim: Rgba = [0.05, 0.17, 0.38, 0.56];
+          // North band
+          pushColoredQuad(
+            triVerts,
+            [-outer, halfBox],
+            [outer, halfBox],
+            [outer, outer],
+            [-outer, outer],
+            0.04,
+            blueDim,
+          );
+          // South band
+          pushColoredQuad(
+            triVerts,
+            [-outer, -outer],
+            [outer, -outer],
+            [outer, -halfBox],
+            [-outer, -halfBox],
+            0.04,
+            blueDim,
+          );
+          // West band
+          pushColoredQuad(
+            triVerts,
+            [-outer, -halfBox],
+            [-halfBox, -halfBox],
+            [-halfBox, halfBox],
+            [-outer, halfBox],
+            0.04,
+            blueDim,
+          );
+          // East band
+          pushColoredQuad(
+            triVerts,
+            [halfBox, -halfBox],
+            [outer, -halfBox],
+            [outer, halfBox],
+            [halfBox, halfBox],
+            0.04,
+            blueDim,
+          );
+
+          // Double crisp electric-blue focus box frame
+          const frameOuter: Rgba = [0.22, 0.56, 0.98, 0.96];
+          const frameInner: Rgba = [0.45, 0.78, 1.0, 0.65];
+          const drawRect = (h: number, z: number, c: Rgba) => {
+            pushColoredLine(lineVerts, -h, -h, z, h, -h, z, c);
+            pushColoredLine(lineVerts, h, -h, z, h, h, z, c);
+            pushColoredLine(lineVerts, h, h, z, -h, h, z, c);
+            pushColoredLine(lineVerts, -h, h, z, -h, -h, z, c);
+          };
+          drawRect(halfBox, 0.8, frameOuter);
+          drawRect(halfBox + 1.2, 0.8, frameOuter);
+          drawRect(halfBox - 0.8, 0.8, frameInner);
+        }
+
+        // 2. Building-only 3D Roof Structures & Yellow-to-Orange Solar Flux (never spilling onto roads)
+        const selectedRoofHeight = (b: Building) => {
+          if (!snap.is3d) return 0.3;
+          const lv = b.levels ?? (b.type === "society" ? 6 : b.type === "commercial" ? 3 : 2);
+          return Math.min(8.5, Math.max(1.5, lv * 0.72));
+        };
+
+        // Render nearby buildings first, then selected building on top
+        const orderedBuildings = [
+          ...snap.buildings.filter((b) => b.id !== snap.selectedId),
+          ...(snap.buildings.find((b) => b.id === snap.selectedId)
+            ? [snap.buildings.find((b) => b.id === snap.selectedId)!]
+            : []),
+        ];
+
+        for (const b of orderedBuildings) {
+          const isSel = b.id === snap.selectedId;
+          if (!isSel && !snap.showFlux) continue;
+
+          const outline = footprintPolygon(b);
+          if (outline.length < 3) continue;
+
+          let xy = outline.map(([lat, lng]) => toLocalEnu(lat, lng, sel.lat, sel.lng));
+          if (snap.showFocus) {
+            xy = clipPolygonToSquare(xy, halfBox - 0.5);
+            if (xy.length < 3) continue;
+          }
+
+          const roofZ = selectedRoofHeight(b);
+
+          // Ground drop shadow for 3D depth
+          if (snap.is3d) {
+            const hShadow = Math.min(26, estimatedHeightFor(b)) * 0.16;
+            const shadowXy: [number, number][] = xy.map(([x, y]) => [
+              x + hShadow * 0.75,
+              y - hShadow * 0.75,
+            ]);
+            const sTris = triangulatePolygonXY(shadowXy);
+            for (const idx of sTris) {
+              const p = shadowXy[idx];
+              if (p) pushColoredVert(triVerts, p[0], p[1], 0.06, [0.02, 0.04, 0.09, 0.36]);
+            }
+          }
+
+          const wallColor: Rgba = isSel ? [0.14, 0.12, 0.06, 0.78] : [0.08, 0.12, 0.19, 0.68];
+          const edgeColor: Rgba =
+            isSel && (snap.showMask || !snap.showFlux)
+              ? [0.83, 0.96, 0.42, 0.96]
+              : snap.showFlux
+                ? [0.98, 0.72, 0.12, isSel ? 0.92 : 0.78]
+                : [0.83, 0.96, 0.42, 0.75];
+
+          appendExtrudedRoofBuilding(
+            triVerts,
+            lineVerts,
+            xy,
+            roofZ,
+            wallColor,
+            edgeColor,
+            snap.fluxIntensity,
+            isSel,
+            snap.is3d,
+            snap.showFlux,
+          );
+
+          if (isSel && snap.showMask) {
+            for (let i = 0; i < xy.length; i += 1) {
+              const a = xy[i]!;
+              const bPt = xy[(i + 1) % xy.length]!;
+              pushColoredLine(
+                lineVerts,
+                a[0],
+                a[1],
+                roofZ + 0.18,
+                bPt[0],
+                bPt[1],
+                roofZ + 0.18,
+                [0.83, 0.96, 0.42, 0.98],
+              );
+            }
+          }
+        }
+
+        // 3. Fitted solar panel array resting right on top of the selected 3D roof structure
+        if (snap.showPanels && snap.panelPolygons && snap.panelPolygons.length > 0) {
+          const zPanel = selectedRoofHeight(sel) + (snap.is3d ? 0.35 : 0.25);
+          const panelFill: Rgba = [0.07, 0.24, 0.48, 0.94];
+          const panelBorder: Rgba = [0.83, 0.96, 0.42, 0.98];
+          for (const quad of snap.panelPolygons) {
+            if (quad.length < 4) continue;
+            const p0 = toLocalEnu(quad[0]![0], quad[0]![1], sel.lat, sel.lng);
+            const p1 = toLocalEnu(quad[1]![0], quad[1]![1], sel.lat, sel.lng);
+            const p2 = toLocalEnu(quad[2]![0], quad[2]![1], sel.lat, sel.lng);
+            const p3 = toLocalEnu(quad[3]![0], quad[3]![1], sel.lat, sel.lng);
+            pushColoredQuad(triVerts, p0, p1, p2, p3, zPanel, panelFill);
+            pushColoredLine(
+              lineVerts,
+              p0[0],
+              p0[1],
+              zPanel + 0.05,
+              p1[0],
+              p1[1],
+              zPanel + 0.05,
+              panelBorder,
+            );
+            pushColoredLine(
+              lineVerts,
+              p1[0],
+              p1[1],
+              zPanel + 0.05,
+              p2[0],
+              p2[1],
+              zPanel + 0.05,
+              panelBorder,
+            );
+            pushColoredLine(
+              lineVerts,
+              p2[0],
+              p2[1],
+              zPanel + 0.05,
+              p3[0],
+              p3[1],
+              zPanel + 0.05,
+              panelBorder,
+            );
+            pushColoredLine(
+              lineVerts,
+              p3[0],
+              p3[1],
+              zPanel + 0.05,
+              p0[0],
+              p0[1],
+              zPanel + 0.05,
+              panelBorder,
+            );
+          }
+        }
+
+        flushBuffer(triVerts, gl.TRIANGLES);
+        flushBuffer(lineVerts, gl.LINES);
+      };
+
+      overlay.setMap(map);
+    } catch {
+      setWebglOverlayActive(false);
+    }
+
+    return () => {
+      if (overlay) overlay.setMap(null);
+      overlayRef.current = null;
+      setWebglOverlayActive(false);
+    };
+  }, [map]);
+
+  useEffect(() => {
+    overlayRef.current?.requestRedraw();
+  }, [
+    buildings,
+    selectedId,
+    is3d,
+    showFlux,
+    showFocus,
+    showMask,
+    showPanels,
+    fluxIntensity,
+    panelPolygons,
+  ]);
+
+  // Fallback standard Google Polygons when WebGLOverlayView is inactive (e.g. raster fallback)
+  useEffect(() => {
+    if (!map || webglOverlayActive) return;
     const overlays: google.maps.Polygon[] = [];
     const selected = buildings.find((b) => b.id === selectedId);
+    const halfBox = selected ? focusHalfBoxMeters(selected.footprint) : 120;
 
-    // Subtle flux / footprint tint on nearby buildings when Flux layer is active
     if (showFlux) {
       for (const b of buildings) {
         if (b.id === selectedId) continue;
+        if (selected && showFocus) {
+          const [dx, dy] = toLocalEnu(b.lat, b.lng, selected.lat, selected.lng);
+          if (Math.abs(dx) > halfBox || Math.abs(dy) > halfBox) continue;
+        }
         const ring = footprintPolygon(b);
         if (ring.length < 3) continue;
         const poly = new google.maps.Polygon({
           paths: ring.map(([lat, lng]) => ({ lat, lng })),
           clickable: true,
           strokeColor: "#f59e0b",
-          strokeOpacity: 0.45,
-          strokeWeight: 1,
+          strokeOpacity: 0.72,
+          strokeWeight: 1.5,
           fillColor: fluxIntensity > 0.65 ? "#facc15" : "#f97316",
-          fillOpacity: 0.2 + fluxIntensity * 0.25,
+          fillOpacity: 0.42 + fluxIntensity * 0.28,
           zIndex: 8,
           map,
         });
@@ -331,27 +918,26 @@ function GoogleMapLayers({
       if (outline.length >= 3) {
         const paths = outline.map(([lat, lng]) => ({ lat, lng }));
 
-        // 3D depth shadow offset proportional to building height when 3D view is on
         if (is3d) {
           const heightM = Math.min(45, estimatedHeightFor(selected));
           const shadowLat = -heightM * 0.0000032;
           const shadowLng = heightM * 0.0000032;
-          const shadow = new google.maps.Polygon({
-            paths: outline.map(([lat, lng]) => ({
-              lat: lat + shadowLat,
-              lng: lng + shadowLng,
-            })),
-            clickable: false,
-            strokeWeight: 0,
-            fillColor: "#000000",
-            fillOpacity: 0.42,
-            zIndex: 12,
-            map,
-          });
-          overlays.push(shadow);
+          overlays.push(
+            new google.maps.Polygon({
+              paths: outline.map(([lat, lng]) => ({
+                lat: lat + shadowLat,
+                lng: lng + shadowLng,
+              })),
+              clickable: false,
+              strokeWeight: 0,
+              fillColor: "#000000",
+              fillOpacity: 0.42,
+              zIndex: 12,
+              map,
+            }),
+          );
         }
 
-        // Solar Flux heatmap glow on the selected roof
         if (showFlux) {
           const fluxColor =
             fluxIntensity >= 0.72 ? "#fde047" : fluxIntensity >= 0.45 ? "#f59e0b" : "#ea580c";
@@ -359,10 +945,10 @@ function GoogleMapLayers({
             paths,
             clickable: true,
             strokeColor: fluxColor,
-            strokeOpacity: 0.85,
-            strokeWeight: 1.5,
+            strokeOpacity: 0.9,
+            strokeWeight: 2,
             fillColor: fluxColor,
-            fillOpacity: 0.26 + fluxIntensity * 0.34,
+            fillOpacity: 0.46 + fluxIntensity * 0.3,
             zIndex: 18,
             map,
           });
@@ -370,7 +956,6 @@ function GoogleMapLayers({
           overlays.push(fluxPoly);
         }
 
-        // Crisp lime roof mask outline
         if (showMask || !showFlux) {
           const maskPoly = new google.maps.Polygon({
             paths,
@@ -389,43 +974,52 @@ function GoogleMapLayers({
       }
     }
 
+    if (showPanels && panelPolygons && panelPolygons.length > 0) {
+      for (const ring of panelPolygons) {
+        overlays.push(
+          new google.maps.Polygon({
+            paths: ring.map(([lat, lng]) => ({ lat, lng })),
+            clickable: false,
+            strokeColor: "#d4f56a",
+            strokeOpacity: 0.95,
+            strokeWeight: 1,
+            fillColor: "#0f2e4d",
+            fillOpacity: 0.88,
+            zIndex: 28,
+            map,
+          }),
+        );
+      }
+    }
+
     return () => {
       for (const poly of overlays) poly.setMap(null);
     };
-  }, [map, buildings, selectedId, is3d, showFlux, showMask, fluxIntensity]);
+  }, [
+    map,
+    webglOverlayActive,
+    buildings,
+    selectedId,
+    is3d,
+    showFlux,
+    showFocus,
+    showMask,
+    showPanels,
+    fluxIntensity,
+    panelPolygons,
+  ]);
 
-  return null;
-}
-
-function PanelPolygonsLayer({
-  panelPolygons,
-  showPanels,
-}: {
-  panelPolygons?: [number, number][][] | undefined;
-  showPanels: boolean;
-}) {
-  const map = useMap();
-
-  useEffect(() => {
-    if (!map || !showPanels || !panelPolygons || panelPolygons.length === 0) return;
-    const polys = panelPolygons.map(
-      (ring) =>
-        new google.maps.Polygon({
-          paths: ring.map(([lat, lng]) => ({ lat, lng })),
-          clickable: false,
-          strokeColor: "#d4f56a",
-          strokeOpacity: 0.9,
-          strokeWeight: 1,
-          fillColor: "#0f2e4d",
-          fillOpacity: 0.84,
-          zIndex: 28,
-          map,
-        }),
+  // Fallback CSS cool-blue focus box frame when WebGLOverlayView is inactive
+  if (showFocus && !webglOverlayActive) {
+    return (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-[2] grid place-items-center overflow-hidden"
+      >
+        <div className="size-[min(56vw,44vh)] min-h-[240px] min-w-[240px] border-2 border-blue-500/95 shadow-[0_0_0_9999px_rgba(12,42,92,0.54)]" />
+      </div>
     );
-    return () => {
-      for (const p of polys) p.setMap(null);
-    };
-  }, [map, panelPolygons, showPanels]);
+  }
 
   return null;
 }
@@ -434,10 +1028,12 @@ export default function MapView({
   buildings,
   analyzed,
   selectedId,
+  selectedPanelCount,
   mapType,
   is3d,
   heading,
   showFlux,
+  showFocus,
   showMask,
   showPanels,
   fluxIntensity,
@@ -507,11 +1103,11 @@ export default function MapView({
   }
 
   return (
-    <div className="sr-google-map h-full w-full" aria-label="3D Building solar map">
+    <div className="sr-google-map relative h-full w-full" aria-label="3D Building solar map">
       <GoogleMap
         mapId="DEMO_MAP_ID"
         defaultCenter={THANE_CENTER}
-        defaultZoom={18.8}
+        defaultZoom={19}
         defaultTilt={45}
         defaultHeading={25}
         maxZoom={21}
@@ -527,14 +1123,17 @@ export default function MapView({
           buildings={buildings}
           analyzed={analyzed}
           selectedId={selectedId}
+          selectedPanelCount={selectedPanelCount}
           is3d={is3d}
           heading={heading}
           showFlux={showFlux}
+          showFocus={showFocus}
           showMask={showMask}
+          showPanels={showPanels}
           fluxIntensity={fluxIntensity}
+          panelPolygons={panelPolygons}
           onSelect={onSelect}
         />
-        <PanelPolygonsLayer panelPolygons={panelPolygons} showPanels={showPanels} />
       </GoogleMap>
     </div>
   );
