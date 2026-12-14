@@ -589,7 +589,7 @@ function DashboardContent() {
           {res && selected && inp && (
             <div
               className={cn(
-                "no-scrollbar order-first flex flex-col gap-3 lg:order-none lg:mr-16 lg:max-h-full lg:w-[340px] lg:overflow-y-auto",
+                "no-scrollbar order-first flex flex-col gap-3 lg:pointer-events-auto lg:order-none lg:mr-16 lg:max-h-full lg:w-[340px] lg:overflow-y-auto",
                 view === "map" && "lg:hidden",
               )}
             >
