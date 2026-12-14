@@ -64,12 +64,12 @@ type Rgba = [number, number, number, number];
 function zoomForFootprint(footprintM2: number): number {
   if (footprintM2 >= 8000) return 18;
   if (footprintM2 >= 1800) return 18.6;
-  if (footprintM2 >= 500) return 19.2;
-  return 19.7;
+  if (footprintM2 >= 500) return 19.6;
+  return 20.3;
 }
 
 function focusHalfBoxMeters(footprintM2: number): number {
-  return Math.max(72, Math.min(160, Math.sqrt(Math.max(50, footprintM2)) * 2.3));
+  return Math.max(34, Math.min(160, Math.sqrt(Math.max(50, footprintM2)) * 2.3));
 }
 
 function isVectorMap(map: google.maps.Map): boolean {
@@ -360,10 +360,10 @@ function solarFluxFactor(
 }
 
 const FLUX_RGB: [number, number, number] = [0.83, 0.96, 0.48];
-const FLUX_ALPHA_MIN = 0.1;
-const FLUX_ALPHA_RANGE = 0.6;
+const SHADE_RGBA: Rgba = [0.05, 0.07, 0.07, 0.6];
+const SUN_ALPHA = 0.78;
 
-/** One accent only: the roof goes from a faint to a strong lime tint as sun exposure rises. */
+/** One accent only: shaded roof is a dark veil, and it turns lime as sun exposure rises. */
 function solarFluxVertexColor(
   x: number,
   y: number,
@@ -375,7 +375,13 @@ function solarFluxVertexColor(
   _isSelected: boolean,
 ): Rgba {
   const f = solarFluxFactor(x, y, minY, maxY, minX, maxX, intensity);
-  return [FLUX_RGB[0], FLUX_RGB[1], FLUX_RGB[2], FLUX_ALPHA_MIN + f * FLUX_ALPHA_RANGE];
+  const mix = (a: number, b: number) => a + (b - a) * f;
+  return [
+    mix(SHADE_RGBA[0], FLUX_RGB[0]),
+    mix(SHADE_RGBA[1], FLUX_RGB[1]),
+    mix(SHADE_RGBA[2], FLUX_RGB[2]),
+    mix(SHADE_RGBA[3], SUN_ALPHA),
+  ];
 }
 
 function appendExtrudedRoofBuilding(
@@ -827,7 +833,7 @@ function GoogleMapLayers({
               snap.fluxIntensity,
               isSel,
               snap.is3d,
-              snap.showFlux,
+              snap.showFlux && isSel,
             );
 
             if (isSel && snap.showMask) {
@@ -851,7 +857,7 @@ function GoogleMapLayers({
           if (snap.showPanels && snap.panelPolygons && snap.panelPolygons.length > 0) {
             const zPanel = selectedRoofHeight(sel) + (snap.is3d ? 0.35 : 0.25);
             const panelFill: Rgba = [0.04, 0.06, 0.08, 0.94];
-            const panelBorder: Rgba = [0.83, 0.96, 0.48, 0.4];
+            const panelBorder: Rgba = [0.83, 0.96, 0.48, 0.9];
             for (const quad of snap.panelPolygons) {
               if (quad.length < 4) continue;
               const p0 = toLocalEnu(quad[0]![0], quad[0]![1], sel.lat, sel.lng);
@@ -1039,19 +1045,21 @@ function GoogleMapLayers({
       const geoRing = xy.map(([x, y]) => fromLocalEnu(x, y, selected.lat, selected.lng));
 
       if (showFlux) {
+        // Only the chosen roof gets the sun map; neighbours keep a thin outline.
         const basePoly = new google.maps.Polygon({
           paths: geoRing,
           clickable: true,
           strokeColor: "#d4f57a",
-          strokeOpacity: isSel ? 0.95 : 0.55,
+          strokeOpacity: isSel ? 0.95 : 0.45,
           strokeWeight: isSel ? 1.6 : 1,
-          fillColor: "#d4f57a",
-          fillOpacity: FLUX_ALPHA_MIN,
+          fillColor: "#0e1111",
+          fillOpacity: isSel ? 0.55 : 0,
           zIndex: isSel ? 16 : 9,
           map,
         });
         basePoly.addListener("click", () => selectRef.current(b.id));
         mvcOverlays.push(basePoly);
+        if (!isSel) continue;
 
         // Stack thin lime layers that each reach a little less far north: the tint builds
         // up evenly towards the sunnier south edge, with no visible facets.
@@ -1088,7 +1096,7 @@ function GoogleMapLayers({
       }
     }
 
-    const fluxStepOpacity = (0.035 + 0.05 * fluxIntensity) * (12 / FLUX_STEPS);
+    const fluxStepOpacity = (0.07 + 0.06 * fluxIntensity) * (12 / FLUX_STEPS);
     for (const paths of fluxLayerPaths) {
       if (paths.length === 0) continue;
       mvcOverlays.push(
@@ -1110,8 +1118,8 @@ function GoogleMapLayers({
           paths: panelPolygons.map((ring) => ring.map(([lat, lng]) => ({ lat, lng }))),
           clickable: false,
           strokeColor: "#d4f57a",
-          strokeOpacity: 0.4,
-          strokeWeight: 0.5,
+          strokeOpacity: 0.9,
+          strokeWeight: 1,
           fillColor: "#0b1114",
           fillOpacity: 0.92,
           zIndex: 28,

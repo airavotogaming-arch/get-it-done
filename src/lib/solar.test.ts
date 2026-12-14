@@ -177,3 +177,12 @@ describe("solar estimate formulas", () => {
     ).toBe(true);
   });
 });
+
+describe("panel placement", () => {
+  it("places a small panel count as one tidy row, not scattered", () => {
+    const fit = fitPanelsOnRoof(building("residential", 600), 4, 45);
+    expect(fit.fittedCount).toBe(4);
+    expect(fit.rows).toBe(1);
+    expect(fit.cols).toBe(4);
+  });
+});

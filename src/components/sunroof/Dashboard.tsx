@@ -1231,12 +1231,12 @@ function DashboardContent() {
             <div className="hidden lg:flex lg:w-44 lg:items-center">
               {showFlux && (
                 <div className="glass pointer-events-auto flex items-center gap-2 rounded-full px-3 py-1.5 text-[10px] font-semibold">
-                  <span className="text-violet-300">{t.heatLow}</span>
+                  <span className="text-muted-foreground">{t.heatLow}</span>
                   <span
                     aria-hidden="true"
-                    className="h-2 w-16 rounded-full bg-gradient-to-r from-violet-600 via-orange-500 to-yellow-300"
+                    className="h-2 w-16 rounded-full border border-border bg-gradient-to-r from-background to-primary"
                   />
-                  <span className="text-yellow-300">{t.heatHigh}</span>
+                  <span className="text-primary">{t.heatHigh}</span>
                 </div>
               )}
             </div>

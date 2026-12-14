@@ -912,11 +912,27 @@ export function fitPanelsOnRoof(b: Building, targetPanels: number, roofPct = 45)
   );
   const limit = Math.min(Math.max(0, Math.floor(targetPanels)), maxFitCount);
 
-  // Place panels symmetrically around prime outer/upper bays (avoiding likely central lift/tank core on towers)
-  const ordered =
-    b.type === "society" && candidates.length > 16
-      ? [...candidates].sort((a, z) => z.distFromCenter - a.distFromCenter)
-      : candidates;
+  // Fill whole rows so any panel count reads as a tidy block: from the middle of the roof
+  // outwards, or from the outer rows on society towers (lift and tank core in the middle).
+  let minRow = Infinity;
+  let maxRow = -Infinity;
+  let minCol = Infinity;
+  let maxCol = -Infinity;
+  for (const c of candidates) {
+    if (c.rowIdx < minRow) minRow = c.rowIdx;
+    if (c.rowIdx > maxRow) maxRow = c.rowIdx;
+    if (c.colIdx < minCol) minCol = c.colIdx;
+    if (c.colIdx > maxCol) maxCol = c.colIdx;
+  }
+  const midRow = (minRow + maxRow) / 2;
+  const midCol = (minCol + maxCol) / 2;
+  const outerFirst = b.type === "society" && candidates.length > 16;
+  const ordered = [...candidates].sort((a, z) => {
+    const rowDiff = Math.abs(a.rowIdx - midRow) - Math.abs(z.rowIdx - midRow);
+    if (rowDiff !== 0) return outerFirst ? -rowDiff : rowDiff;
+    if (a.rowIdx !== z.rowIdx) return a.rowIdx - z.rowIdx;
+    return Math.abs(a.colIdx - midCol) - Math.abs(z.colIdx - midCol);
+  });
   const chosen = ordered.slice(0, limit);
 
   const rowSet = new Set<number>();
