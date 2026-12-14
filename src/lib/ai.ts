@@ -54,6 +54,9 @@ export interface SolarSizingResult {
   physicalMaxPanels: number;
   usableRoofPct: number;
   estimatedMonthlyBillInr: number;
+  sanctionedLoadKw?: number | undefined;
+  subsidyEligibleInr?: number | undefined;
+  dcrRequired?: boolean | undefined;
   obstaclesNote: string;
   loadProfile: string;
   reasoning: string;
@@ -169,12 +172,14 @@ export async function fetchSolarSizing(
     buildingType: "residential" | "commercial" | "society";
     levels: number;
     footprintM2: number;
+    polygon?: [number, number][] | undefined;
     polygonVertices: number;
     roofAxisDeg: number;
     physicalMaxPanels: number;
     panelWatt: number;
     tariffInrPerKwh: number;
     baselineMonthlyBillInr: number;
+    sanctionedLoadKw?: number | undefined;
     lang: "en" | "mr";
   },
   signal?: AbortSignal | undefined,
@@ -192,4 +197,62 @@ export async function fetchSolarSizing(
   }
 
   return (await res.json()) as SolarSizingResult;
+}
+
+export interface PeakSunRecordResult {
+  buildingId: string;
+  buildingName: string;
+  locality: string;
+  aiSunPct: number;
+  zone: "shade" | "mid" | "peak";
+  headline: string;
+  recordSummary: string;
+  currentMonthNote: string;
+  tip: string;
+  // 1-year rolling record
+  annualGhiKwhM2: number;
+  peakDayKwhM2: number;
+  peakDate: string;
+  sunnyDaysCount: number;
+  meanTempC: number;
+  peakMonthsLabel: string;
+  // Current month live record
+  currentMonthLabel: string;
+  currentMonthAvgKwhM2: number;
+  currentMonthPeakKwhM2: number;
+  currentMonthTotalKwhM2: number;
+  currentMonthSunnyDays: number;
+  currentMonthDaysCount: number;
+  currentMonthMeanTempC: number;
+  model: string;
+  sources: string[];
+}
+
+export async function fetchPeakSunRecord(
+  params: {
+    buildingId: string;
+    buildingName: string;
+    locality: string;
+    lat: number;
+    lng: number;
+    suitabilityPct: number;
+    levels: number;
+    footprintM2: number;
+    lang: "en" | "mr";
+  },
+  signal?: AbortSignal | undefined,
+): Promise<PeakSunRecordResult> {
+  const res = await fetch("/api/peak-sun-record", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `HTTP_${res.status}`);
+  }
+
+  return (await res.json()) as PeakSunRecordResult;
 }

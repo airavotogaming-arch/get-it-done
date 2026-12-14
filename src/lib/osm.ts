@@ -21,6 +21,78 @@ const THANE_BOUNDS = {
   east: 73.04,
 };
 
+const THANE_LOCALITY_MR: Record<string, string> = {
+  thane: "ठाणे",
+  "thane west": "ठाणे (प.)",
+  "thane (w)": "ठाणे (प.)",
+  "thane east": "ठाणे (पू.)",
+  "thane (e)": "ठाणे (पू.)",
+  naupada: "नौपाडा",
+  majiwada: "माजिवडा",
+  "samata nagar": "समता नगर",
+  kapurbawdi: "कापूरबावडी",
+  manpada: "मानपाडा",
+  chendani: "चेंदणी",
+  patlipada: "पातलीपाडा",
+  "hiranandani estate": "हिरानंदानी इस्टेट",
+  "vartak nagar": "वर्तक नगर",
+  "panch pakhadi": "पाचपाखाडी",
+  panchpakhadi: "पाचपाखाडी",
+  "chaiti nagar": "चैती नगर",
+  kopri: "कोपरी",
+  kolshet: "कोळशेत",
+  balkum: "बाळकुम",
+  "wagle estate": "वागळे इस्टेट",
+  "wagle industrial estate": "वागळे इस्टेट",
+  pokhran: "पोखरण",
+  "pokhran road": "पोखरण रोड",
+  ghodbunder: "घोडबंदर",
+  "ghodbunder road": "घोडबंदर रोड",
+  kasarvadavali: "कासारवडवली",
+  brahmand: "ब्रह्मांड",
+  owale: "ओवळे",
+  "anand nagar": "आनंद नगर",
+  upvan: "उपवन",
+  charai: "चराई",
+  rabodi: "राबोडी",
+  kalwa: "कळवा",
+  mumbra: "मुंब्रा",
+  diva: "दिवा",
+  "lokmanya nagar": "लोकमान्य नगर",
+  vrindavan: "वृंदावन",
+  "vrindavan society": "वृंदावन सोसायटी",
+  "louis wadi": "लुईस वाडी",
+  louiswadi: "लुईस वाडी",
+  yeoor: "येऊर",
+  teenhathnaka: "तीन हात नाका",
+  "teen hath naka": "तीन हात नाका",
+  cadbury: "कॅडबरी जंक्शन",
+  "khewra circle": "खेवरा सर्कल",
+  "shree nagar": "श्री नगर",
+  "shastri nagar": "शास्त्री नगर",
+  "kisan nagar": "किसन नगर",
+  "tulsi dham": "तुळशी धाम",
+  "azad nagar": "आझाद नगर",
+  "vasant vihar": "वसंत विहार",
+  kavesar: "कावेसर",
+  waghbil: "वाघबीळ",
+  bhayandarpada: "भायंदरपाडा",
+};
+
+function translateLocalityMr(locality: string): string {
+  const cleaned = locality.trim();
+  if (!cleaned) return "ठाणे";
+  const lower = cleaned.toLowerCase();
+  const exact = THANE_LOCALITY_MR[lower];
+  if (exact) return exact;
+  for (const [enKey, mrVal] of Object.entries(THANE_LOCALITY_MR)) {
+    if (lower.includes(enKey)) {
+      return mrVal;
+    }
+  }
+  return cleaned;
+}
+
 interface OverpassElement {
   type: string;
   id: number;
@@ -132,14 +204,14 @@ function overpassElementToBuilding(el: OverpassElement): Building | null {
     osmId: el.id,
     name,
     locality: suburb,
-    localityMr: suburb,
+    localityMr: translateLocalityMr(suburb),
     address,
     lat,
     lng,
     type,
     footprint,
     suitability: estimateSuitability(footprint, polygon.length),
-    bill: estimateBaselineBill(type, footprint, levels ?? 1),
+    bill: estimateBaselineBill(type, footprint, levels ?? (type === "residential" ? 1 : 3)),
     polygon,
     ...(levels !== undefined ? { levels } : {}),
     isLiveOsm: true,
@@ -270,14 +342,14 @@ export const searchOsmBuildings = createServerFn({ method: "GET" })
               osmId: item.osm_id,
               name: tags["name"]!,
               locality,
-              localityMr: locality,
+              localityMr: translateLocalityMr(locality),
               address: item.display_name ?? `${locality}, Thane, Maharashtra`,
               lat,
               lng,
               type,
               footprint,
               suitability: estimateSuitability(footprint, ring.length),
-              bill: estimateBaselineBill(type, footprint, 2),
+              bill: estimateBaselineBill(type, footprint, type === "residential" ? 1 : 3),
               polygon: ring,
               isLiveOsm: true,
             });

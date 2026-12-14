@@ -11,6 +11,7 @@ import { fmt } from "@/lib/i18n";
 import type { Building, Inputs, Result, RoofPanelFit } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
+import { AiThinkingWave } from "./LoadingHud";
 
 interface Message {
   id: string;
@@ -206,6 +207,7 @@ export function SolarAdvisor({
         variant === "glass"
           ? "glass pointer-events-auto flex flex-col rounded-[18px] p-4"
           : "flex flex-col rounded-xl border border-border bg-card p-5",
+        (streaming || auditing) && "sr-ai-shimmer border-primary/40",
         className,
       )}
     >
@@ -303,14 +305,19 @@ export function SolarAdvisor({
               type="button"
               disabled={auditing}
               onClick={() => void runPastReportAudit()}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/25 disabled:opacity-60"
+              className={cn(
+                "flex w-full items-center justify-center gap-2 rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/25 disabled:opacity-80",
+                auditing && "sr-ai-shimmer",
+              )}
             >
               {auditing ? (
-                <Loader2 className="size-3.5 animate-spin" />
+                <AiThinkingWave label={t.auditingRoof} />
               ) : (
-                <Sun className="size-3.5" />
+                <>
+                  <Sun className="size-3.5" />
+                  <span>{t.runAiAudit}</span>
+                </>
               )}
-              <span>{auditing ? t.auditingRoof : t.runAiAudit}</span>
             </button>
           )}
         </div>
@@ -354,10 +361,7 @@ export function SolarAdvisor({
               {m.content ? (
                 <SafeMessageText text={m.content} />
               ) : (
-                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <Loader2 className="size-3 animate-spin text-primary" />
-                  {t.aiThinking}
-                </span>
+                <AiThinkingWave label={t.aiThinking} />
               )}
             </div>
           ))}

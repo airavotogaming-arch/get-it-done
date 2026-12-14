@@ -17,7 +17,12 @@ export const DEFAULT_CONFIG = {
   panelPitchAreaM2: 4.3,
   panelWatt: 550,
   peakSunHours: 5.0,
-  performanceRatio: 0.78,
+  // Coastal Maharashtra PVsyst-calibrated PR: accounts for Thane construction dust soiling (6%),
+  // coastal humidity (3.5%), summer Mar-May cell temperature drop (5.5%), inverter/wiring/IAM (6.5%),
+  // and Jun-Sep Konkan monsoon cloud attenuation (~5.5%).
+  performanceRatio: 0.73,
+  coastalSoilingLossPct: 6.0,
+  coastalHumidityLossPct: 3.5,
   tariffResidential: 9,
   tariffCommercial: 13,
   tariffSociety: 10,
@@ -474,6 +479,20 @@ export function tariffFor(type: BuildingType, cfg: SolarConfig): number {
   return cfg.tariffResidential;
 }
 
+export function estimateSanctionedLoadKw(type: BuildingType, billInr: number, levels = 3): number {
+  const safeBill = Math.max(0, billInr);
+  if (type === "commercial") {
+    // LT-II / HT commercial demand scales roughly 1 kW per ~₹1,800 monthly bill
+    return Math.max(10, Math.round(safeBill / 1800));
+  }
+  if (type === "society") {
+    // MSEDCL common-area meter (lifts, hydro-pneumatic pumps, corridor lights)
+    return Math.max(5, Math.min(250, Math.round(Math.max(levels * 1.4, safeBill / 1350))));
+  }
+  // LT-I Residential single/three-phase sanctioned load (typical 2–12 kW)
+  return Math.max(2, Math.min(25, Math.round(safeBill / 1100)));
+}
+
 export function defaultRoofPercent(type: BuildingType, levels = 3): number {
   if (type === "commercial") return 50;
   // High-rise housing societies lose significant terrace area to lift rooms, water tanks & stair headroom.
@@ -559,11 +578,11 @@ export function calc(
     ? (inp.panelWatt ?? cfg.panelWatt)
     : cfg.panelWatt;
   const effectivePitchM2 = Math.max(cfg.panelAreaM2, cfg.panelPitchAreaM2);
-  const areaMaxPanels = Math.floor(usableArea / effectivePitchM2);
-  const geomFitMax = b.polygon?.length
-    ? fitPanelsOnRoof(b, Math.max(1, areaMaxPanels), usablePercent).maxFitCount
-    : areaMaxPanels;
-  const maxPanels = Math.max(0, Math.min(areaMaxPanels, geomFitMax));
+  const { areaMaxPanels, geomFitMax, maxPanels } = maxPhysicalPanelsForBuilding(
+    b,
+    usablePercent,
+    cfg,
+  );
 
   const orientationFactor = orientationFactorFor(inp.orientation);
   const tiltFactor = tiltFactorFor(inp.roofTilt);
@@ -638,6 +657,15 @@ export function calc(
     cumulative.push(run);
     if (breakEvenYear === 0 && run >= 0) breakEvenYear = year;
   }
+  const estimatedSanctionedLoadKw = estimateSanctionedLoadKw(b.type, inp.bill, b.levels ?? 3);
+  const exceedsSanctionedLoad = systemKw > estimatedSanctionedLoadKw;
+  const subsidyEligibleKw =
+    b.type === "commercial"
+      ? 0
+      : b.type === "society"
+        ? Math.min(systemKw, cfg.subsidySocietyMaxKw)
+        : Math.min(systemKw, 3);
+  const dcrRequired = inp.subsidy && b.type !== "commercial" && subsidy > 0;
   return {
     totalRoofArea,
     usableArea,
@@ -661,6 +689,10 @@ export function calc(
     effectivePr,
     isCalibrated,
     tariff,
+    estimatedSanctionedLoadKw,
+    exceedsSanctionedLoad,
+    subsidyEligibleKw,
+    dcrRequired,
     annualConsumptionKwh,
     selfUsedKwh: flow.selfUsedKwh,
     exportedKwh: flow.exportedKwh,
@@ -683,6 +715,43 @@ export function calc(
     confidence: buildingConfidence(b),
     estimatedHeightM: estimatedHeightFor(b),
     roofType: roofTypeFor(b),
+  };
+}
+
+export function maxPhysicalPanelsForBuilding(
+  b: Pick<Building, "footprint" | "lat" | "lng" | "type" | "polygon" | "levels">,
+  usablePct: number,
+  cfg: Pick<SolarConfig, "panelAreaM2" | "panelPitchAreaM2"> = DEFAULT_CONFIG,
+): { areaMaxPanels: number; geomFitMax: number; maxPanels: number } {
+  const usable = clamp(Number.isFinite(usablePct) ? usablePct : 45, 0, 100);
+  const usableArea = Math.max(0, b.footprint) * (usable / 100);
+  const effectivePitchM2 = Math.max(cfg.panelAreaM2, cfg.panelPitchAreaM2);
+  const areaMaxPanels = Math.floor(usableArea / effectivePitchM2);
+  const geomFitMax = b.polygon?.length
+    ? fitPanelsOnRoof(
+        {
+          id: "cap",
+          name: "cap",
+          locality: "",
+          localityMr: "",
+          address: "",
+          lat: b.lat,
+          lng: b.lng,
+          type: b.type,
+          footprint: b.footprint,
+          suitability: 80,
+          bill: 0,
+          polygon: b.polygon,
+          ...(b.levels !== undefined ? { levels: b.levels } : {}),
+        },
+        Math.max(1, areaMaxPanels),
+        usable,
+      ).maxFitCount
+    : areaMaxPanels;
+  return {
+    areaMaxPanels,
+    geomFitMax,
+    maxPanels: Math.max(0, Math.min(areaMaxPanels, geomFitMax)),
   };
 }
 

@@ -18,6 +18,7 @@ import {
   extractHttpsSourceUrls,
   PANEL_LISTING_SNAPSHOT,
 } from "@/lib/solar-market";
+import { AiThinkingWave } from "./LoadingHud";
 
 interface AiAdvisorProps {
   building: Building;
@@ -322,13 +323,12 @@ export function AiAdvisor({ building, inputs, result, lang, mode = "full" }: AiA
             ))}
             {loading && (
               <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
-                <span className="grid size-7 place-items-center rounded-full bg-primary/10 text-primary">
-                  <Bot className="size-4" aria-hidden="true" />
+                <span className="grid size-7 place-items-center rounded-full bg-primary/15 text-primary">
+                  <Bot className="size-4 animate-pulse" aria-hidden="true" />
                 </span>
-                <span className="inline-flex items-center gap-2">
-                  <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-                  {text.advisorThinking}
-                </span>
+                <div className="sr-ai-shimmer rounded-xl border border-primary/30 bg-card px-3.5 py-2">
+                  <AiThinkingWave label={text.advisorThinking} />
+                </div>
               </div>
             )}
           </div>

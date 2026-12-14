@@ -176,6 +176,18 @@ describe("solar estimate formulas", () => {
       }).success,
     ).toBe(true);
   });
+
+  it("enforces Vidya CHS physical cap, coastal Thane PR, MSEDCL load, and DCR CFA rules", () => {
+    const vidya = BUILDINGS.find((b) => b.id === "osm-353191818")!;
+    expect(vidya).toBeDefined();
+    const res = calc(vidya, defaultInputs(vidya, DEFAULT_CONFIG), DEFAULT_CONFIG);
+    expect(res.effectivePr).toBeLessThanOrEqual(0.75);
+    expect(res.recommendedPanels).toBeLessThanOrEqual(res.maxPanels);
+    expect(res.panels).toBeLessThanOrEqual(res.maxPanels);
+    expect(res.estimatedSanctionedLoadKw).toBeGreaterThanOrEqual(5);
+    expect(res.dcrRequired).toBe(true);
+    expect(res.subsidy).toBe(Math.round(res.systemKw * 18000));
+  });
 });
 
 describe("panel placement", () => {

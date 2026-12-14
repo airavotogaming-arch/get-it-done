@@ -153,7 +153,7 @@ export const askAiAdvisor = createServerFn({ method: "POST" })
     const liveProductSearch = needsLiveSolarProductSearch(data.question);
     const model = liveProductSearch
       ? "openai/gpt-oss-120b"
-      : process.env["GROQ_MODEL"]?.trim() || "llama-3.3-70b-versatile";
+      : process.env["GROQ_MODEL"]?.trim() || "qwen/qwen3.8-27b";
     try {
       const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",

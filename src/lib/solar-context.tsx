@@ -14,13 +14,15 @@ import {
   DEFAULT_CONFIG,
   calc,
   defaultInputs,
+  footprintPolygon,
   type Building,
   type BuildingType,
   type Inputs,
   type SolarConfig,
 } from "./solar";
 
-const STORAGE_KEY = "sunroof-thane-state-v3";
+const STORAGE_KEY = "sunroof-thane-state-v4";
+const LEGACY_STORAGE_KEY = "sunroof-thane-state-v3";
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
 
 interface PersistedState {
@@ -82,12 +84,18 @@ export function SolarProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw =
+        window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as PersistedState;
         if (parsed.lang === "en" || parsed.lang === "mr") setLang(parsed.lang);
         if (parsed.cfg && typeof parsed.cfg === "object") {
-          setCfg({ ...DEFAULT_CONFIG, ...parsed.cfg });
+          const nextCfg = { ...DEFAULT_CONFIG, ...parsed.cfg };
+          // Migrate legacy 0.78 baseline PR from older versions to coastal Thane 0.73 calibration
+          if (Math.abs(nextCfg.performanceRatio - 0.78) < 0.001) {
+            nextCfg.performanceRatio = DEFAULT_CONFIG.performanceRatio;
+          }
+          setCfg(nextCfg);
         }
         if (parsed.inputs && typeof parsed.inputs === "object") {
           setInputs(parsed.inputs);
@@ -99,7 +107,18 @@ export function SolarProvider({ children }: { children: ReactNode }) {
           setLiveBuildings(parsed.liveBuildings);
         }
         if (parsed.sizingMap && typeof parsed.sizingMap === "object") {
-          setSizingMap(parsed.sizingMap);
+          const cleanedSizing: Record<string, SolarSizingResult> = {};
+          for (const [id, entry] of Object.entries(parsed.sizingMap)) {
+            if (
+              entry &&
+              typeof entry === "object" &&
+              entry.sanctionedLoadKw !== undefined &&
+              entry.recommendedPanels <= Math.max(1, entry.physicalMaxPanels)
+            ) {
+              cleanedSizing[id] = entry;
+            }
+          }
+          setSizingMap(cleanedSizing);
         }
         if (parsed.selectedId !== undefined) {
           setSelectedId(parsed.selectedId);
@@ -252,10 +271,26 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     async (buildingIds?: string[]) => {
       const { jsPDF } = await import("jspdf");
       const doc = new jsPDF();
+      const ascii = (s: string) =>
+        s
+          .replaceAll("CO₂", "CO2")
+          .replaceAll("₹", "Rs ")
+          .replaceAll("°", " deg")
+          .replaceAll("·", "-")
+          .replaceAll("—", "-")
+          .replaceAll("–", "-")
+          .replace(/[^\x20-\x7E]/g, " ");
+
+      const paintDarkPage = () => {
+        doc.setFillColor(13, 17, 18);
+        doc.rect(0, 0, 210, 297, "F");
+        doc.setTextColor(235, 240, 238);
+      };
+
       let y = 20;
       const line = (text: string, size = 11, gap = 7) => {
         doc.setFontSize(size);
-        doc.text(text, 16, y);
+        doc.text(ascii(text), 16, y);
         y += gap;
       };
       const targetBuildings = buildingIds?.length
@@ -269,68 +304,118 @@ export function SolarProvider({ children }: { children: ReactNode }) {
         const b = targetBuildings[0];
         if (!b) return;
         const r = calc(b, inputsFor(b), cfg);
-        doc.setFillColor(13, 17, 18);
-        doc.rect(0, 0, 210, 297, "F");
+        paintDarkPage();
         doc.setTextColor(190, 242, 100);
         doc.setFontSize(18);
-        doc.text("SunRoof Thane — Rooftop Solar Report", 14, 18);
+        doc.text("SunRoof Thane - Rooftop Solar Report", 14, 18);
         doc.setTextColor(235, 240, 238);
         doc.setFontSize(13);
-        doc.text(b.name, 14, 28);
+        doc.text(ascii(b.name), 14, 28);
         doc.setFontSize(9);
         doc.text(
-          `${b.address} · ${b.osmId ? `OSM #${b.osmId}` : "OpenStreetMap roof geometry"}`,
+          ascii(`${b.address} - ${b.osmId ? `OSM #${b.osmId}` : "OpenStreetMap roof geometry"}`),
           14,
           35,
         );
+
+        let drewImage = false;
         const key = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
-        const imageUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${b.lat},${b.lng}&zoom=19&size=900x300&maptype=satellite&key=${key}`;
-        try {
-          const response = await fetch(imageUrl);
-          if (response.ok) {
-            const blob = await response.blob();
-            const data = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            });
-            doc.addImage(data, "JPEG", 14, 42, 182, 61);
+        if (key) {
+          const imageUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${b.lat},${b.lng}&zoom=19&size=900x300&maptype=satellite&key=${key}`;
+          try {
+            const response = await fetch(imageUrl);
+            if (response.ok) {
+              const blob = await response.blob();
+              const data = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result));
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+              });
+              doc.addImage(data, "JPEG", 14, 42, 182, 61);
+              drewImage = true;
+            }
+          } catch {
+            // Fall through to clean vector footprint diagram
           }
-        } catch {
-          doc.setDrawColor(90, 100, 100);
-          doc.rect(14, 42, 182, 61);
-          doc.text("Roof image unavailable — see live map for the outline.", 20, 74);
         }
+        if (!drewImage) {
+          doc.setFillColor(18, 24, 26);
+          doc.setDrawColor(70, 88, 72);
+          doc.rect(14, 42, 182, 61, "FD");
+          const outline = footprintPolygon(b);
+          if (outline.length >= 3) {
+            const lats = outline.map((p) => p[0]);
+            const lngs = outline.map((p) => p[1]);
+            const minLat = Math.min(...lats);
+            const maxLat = Math.max(...lats);
+            const minLng = Math.min(...lngs);
+            const maxLng = Math.max(...lngs);
+            const span = Math.max(1e-6, maxLat - minLat, maxLng - minLng);
+            const cx = 105;
+            const cy = 72.5;
+            const scale = 46 / span;
+            const midLat = (minLat + maxLat) / 2;
+            const midLng = (minLng + maxLng) / 2;
+            doc.setDrawColor(190, 242, 100);
+            doc.setFillColor(42, 60, 32);
+            doc.setLineWidth(0.7);
+            const pts = outline.map(([lat, lng]) => [
+              cx + (lng - midLng) * scale,
+              cy - (lat - midLat) * scale,
+            ]);
+            for (let i = 0; i < pts.length; i++) {
+              const p1 = pts[i]!;
+              const p2 = pts[(i + 1) % pts.length]!;
+              doc.line(p1[0]!, p1[1]!, p2[0]!, p2[1]!);
+            }
+          }
+          doc.setFontSize(8);
+          doc.setTextColor(170, 185, 180);
+          doc.text(
+            ascii(
+              `OSM Vector Roof Footprint (${fmt(r.totalRoofArea)} m2) - ${b.lat.toFixed(4)}, ${b.lng.toFixed(4)}`,
+            ),
+            18,
+            98,
+          );
+        }
+
         doc.setTextColor(235, 240, 238);
         doc.setFontSize(10);
         const rows = [
-          `Roof area: ${fmt(r.totalRoofArea, 1)} m²  ·  Usable: ${fmt(r.usableArea, 1)} m²`,
-          `System: ${fmt(r.systemKw, 1)} kW  ·  Panels: ${r.panels} × ${r.panelWatt} W`,
-          `Yearly generation: ${fmt(r.yearlyKwh)} kWh  ·  Annual savings: Rs ${fmt(r.annualSavings)}`,
-          `Net cost: Rs ${fmt(r.netCost)}  ·  Subsidy: Rs ${fmt(r.subsidy)}  ·  Payback: ${fmt(r.payback, 1)} years`,
-          `Orientation: ${inputsFor(b).orientation ?? "south"}  ·  Tilt: ${inputsFor(b).roofTilt ?? 20}°  ·  Confidence: ${r.confidence}`,
+          `Roof area: ${fmt(r.totalRoofArea, 1)} m2  -  Usable (${r.usablePercent}%): ${fmt(r.usableArea, 1)} m2`,
+          `System: ${fmt(r.systemKw, 1)} kW  -  Panels: ${r.panels} x ${r.panelWatt} W`,
+          `Yearly generation: ${fmt(r.yearlyKwh)} kWh  -  Annual savings: Rs ${fmt(r.annualSavings)}`,
+          `Net cost: Rs ${fmt(r.netCost)}  -  Subsidy (DCR ${r.dcrRequired ? "Req" : "N/A"}): Rs ${fmt(r.subsidy)}`,
+          `Payback: ${fmt(r.payback, 1)} years  -  Est. MSEDCL load: ${r.estimatedSanctionedLoadKw} kW`,
+          `Orientation: ${inputsFor(b).orientation ?? "south"}  -  Tilt: ${inputsFor(b).roofTilt ?? 20} deg  -  Confidence: ${r.confidence}`,
         ];
-        rows.forEach((text, index) => doc.text(text, 14, 116 + index * 9));
+        rows.forEach((text, index) => doc.text(ascii(text), 14, 116 + index * 9));
         doc.setFontSize(9);
         doc.setTextColor(170, 185, 180);
         doc.text(
-          `Assumptions: ${cfg.peakSunHours} peak-sun-hours/day, PR ${cfg.performanceRatio}, ${cfg.gridFactor} kg CO2/kWh.`,
+          ascii(
+            `Assumptions: ${cfg.peakSunHours} peak-sun-hours/day, PR ${r.effectivePr.toFixed(2)}, ${cfg.gridFactor} kg CO2/kWh.`,
+          ),
           14,
-          171,
+          176,
         );
-        doc.text("Thane reference comparison: 5,600 kWh/year average roof.", 14, 179);
+        doc.text("Thane reference comparison: 5,600 kWh/year average roof.", 14, 184);
         doc.text(
-          "Estimates only, site survey required. Verify subsidy, tariff, roof structure, and permissions before installation.",
+          "Estimates only, site survey required. Verify subsidy, MSEDCL sanctioned load, tariff, and roof structure before installation.",
           14,
-          190,
+          194,
           { maxWidth: 180 },
         );
         doc.save(`sunroof-thane-${b.id}-report.pdf`);
         return;
       }
 
+      paintDarkPage();
+      doc.setTextColor(190, 242, 100);
       line("SunRoof Thane - Rooftop Solar Report", 18, 10);
+      doc.setTextColor(235, 240, 238);
       line(
         `Selected total: ${fmt(sumMwh, 1)} MWh/year (${targetBuildings.length} properties)`,
         11,
@@ -340,19 +425,26 @@ export function SolarProvider({ children }: { children: ReactNode }) {
         const r = calc(b, inputsFor(b), cfg);
         if (y > 235) {
           doc.addPage();
+          paintDarkPage();
           y = 20;
         }
+        doc.setTextColor(190, 242, 100);
         line(`${b.name} (${b.locality})${b.osmId ? ` [OSM #${b.osmId}]` : ""}`, 13, 7);
+        doc.setTextColor(175, 185, 182);
         line(b.address, 9, 6);
+        doc.setTextColor(235, 240, 238);
         line(`Roof suitability: ${b.suitability}%   Usable roof area: ${fmt(r.usableArea)} m2`);
         line(`System size: ${fmt(r.systemKw, 1)} kW   Panels: ${r.panels}`);
-        line(`Yearly generation: ${fmt(r.yearlyKwh)} kWh`);
+        line(
+          `Yearly generation: ${fmt(r.yearlyKwh)} kWh   Sanctioned load: ~${r.estimatedSanctionedLoadKw} kW`,
+        );
         line(`Annual savings: Rs ${fmt(r.annualSavings)}   Payback: ${fmt(r.payback, 1)} years`);
         line(`Net cost: Rs ${fmt(r.netCost)} (subsidy Rs ${fmt(r.subsidy)})`);
         line(`CO2 avoided: ${fmt(r.co2)} kg/year   Trees equivalent: ${fmt(r.trees)}`, 11, 12);
       });
+      doc.setTextColor(170, 185, 180);
       line(
-        `Assumptions: ${cfg.irradianceKwhPerKw} kWh/kW/year, performance ratio ${cfg.performanceRatio},`,
+        `Assumptions: ${cfg.irradianceKwhPerKw} kWh/kW/year, coastal Thane PR ${cfg.performanceRatio},`,
         9,
         5,
       );
