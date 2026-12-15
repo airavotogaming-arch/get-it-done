@@ -359,9 +359,9 @@ function solarFluxFactor(
   return (0.2 + 0.8 * southT) * (0.45 + 0.55 * intensity);
 }
 
-// Roof colouring across the whole map: one sun-yellow, stronger on better roofs.
-const ROOF_HEX = "#f5cc33";
-const FLUX_RGB: [number, number, number] = [0.96, 0.8, 0.2];
+// Roof colouring across the whole map: the lime accent, stronger on better roofs.
+const ROOF_HEX = "#d4f57a";
+const FLUX_RGB: [number, number, number] = [0.83, 0.96, 0.48];
 
 /** Fill strength 0.35..0.85 for a roof, from its suitability score (60% and below is weakest). */
 function roofFillOpacity(suitability: number): number {
@@ -372,7 +372,7 @@ function roofFillOpacity(suitability: number): number {
 const SHADE_RGBA: Rgba = [0.05, 0.07, 0.07, 0.6];
 const SUN_ALPHA = 0.78;
 
-/** Shaded roof is a dark veil, and it turns sun-yellow as sun exposure rises. */
+/** Shaded roof is a dark veil, and it turns lime as sun exposure rises. */
 function solarFluxVertexColor(
   x: number,
   y: number,
@@ -1059,7 +1059,7 @@ function GoogleMapLayers({
       const geoRing = xy.map(([x, y]) => fromLocalEnu(x, y, selected.lat, selected.lng));
 
       if (showFlux) {
-        // Every roof is filled sun-yellow (stronger = better roof); the chosen one gets the sun map.
+        // Every roof is filled lime (stronger = better roof); the chosen one gets the sun map.
         const basePoly = new google.maps.Polygon({
           paths: geoRing,
           clickable: true,

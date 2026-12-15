@@ -97,7 +97,7 @@
   --destructive-foreground: oklch(0.985 0 0);
   --warning: oklch(0.78 0.15 70);
   /* Roof colouring on the map and its legend */
-  --sun: #f5cc33;
+  --sun: var(--primary);
   --border: oklch(1 0 0 / 8%);
   --input: oklch(1 0 0 / 14%);
   --ring: oklch(0.92 0.16 122);
