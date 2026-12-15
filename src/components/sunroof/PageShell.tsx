@@ -16,11 +16,11 @@ export function PageShell({ title, subtitle, breadcrumb, action, children }: Pag
   const { lang, setLang, t } = useSolar();
 
   return (
-    <div className="min-h-screen bg-background text-foreground lg:pl-16">
+    <div className="min-h-screen bg-background text-foreground">
       <SidebarNav />
 
       <header className="border-b border-border bg-card/50 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:pl-24 lg:pr-8">
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <Link
               to="/"
@@ -71,7 +71,7 @@ export function PageShell({ title, subtitle, breadcrumb, action, children }: Pag
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-8 pb-24 sm:px-6 lg:px-8 lg:pb-12">
+      <main className="mx-auto max-w-6xl px-4 py-8 pb-24 sm:px-6 lg:pb-12 lg:pl-24 lg:pr-8">
         <div className="mb-8 flex flex-col gap-2">
           <h1 className="text-2xl font-extrabold tracking-tight text-balance sm:text-3xl">
             {title}

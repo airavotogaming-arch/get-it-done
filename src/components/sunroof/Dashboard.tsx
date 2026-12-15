@@ -374,7 +374,7 @@ function DashboardContent() {
       <SidebarNav onDashboardClick={() => setStep(0)} />
 
       {/* Full-bleed 3D Real Map Canvas */}
-      <div className="relative isolate z-0 h-[52vh] lg:fixed lg:inset-y-0 lg:left-16 lg:right-0 lg:h-auto">
+      <div className="relative isolate z-0 h-[52vh] lg:fixed lg:inset-0 lg:h-auto">
         <MapView
           buildings={visible}
           analyzed={analyzed}
@@ -399,7 +399,7 @@ function DashboardContent() {
         />
 
         {/* Left Vertical Layer Dock (matching reference Flux / Focus / Mask / 3D / Panels rail) */}
-        <div className="glass pointer-events-auto absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl p-1.5 lg:left-4">
+        <div className="glass pointer-events-auto absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl p-1.5 lg:left-20">
           <LayerDockButton
             active={showFlux}
             icon={Sun}
