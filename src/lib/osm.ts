@@ -264,6 +264,47 @@ async function queryOverpass(query: string): Promise<OverpassElement[]> {
   }
 }
 
+const CACHE_TTL_MS = 5 * 60_000;
+const MAX_CACHE_ENTRIES = 80;
+const boundsCache = new Map<string, { at: number; data: Building[] }>();
+const pointCache = new Map<string, { at: number; data: Building | null }>();
+
+function getCachedBounds(key: string): Building[] | null {
+  const hit = boundsCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    boundsCache.delete(key);
+    return null;
+  }
+  return hit.data;
+}
+
+function setCachedBounds(key: string, data: Building[]) {
+  if (boundsCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = boundsCache.keys().next().value;
+    if (oldestKey) boundsCache.delete(oldestKey);
+  }
+  boundsCache.set(key, { at: Date.now(), data });
+}
+
+function getCachedPoint(key: string): Building | null | undefined {
+  const hit = pointCache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at > CACHE_TTL_MS) {
+    pointCache.delete(key);
+    return undefined;
+  }
+  return hit.data;
+}
+
+function setCachedPoint(key: string, data: Building | null) {
+  if (pointCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = pointCache.keys().next().value;
+    if (oldestKey) pointCache.delete(oldestKey);
+  }
+  pointCache.set(key, { at: Date.now(), data });
+}
+
 function pointInPolygon(lat: number, lng: number, poly: [number, number][]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -404,6 +445,10 @@ export const fetchOsmBuildingsInBounds = createServerFn({ method: "GET" })
     const halfLng = Math.min(lngSpan / 2, 0.008);
 
     const bbox = `${(cLat - halfLat).toFixed(5)},${(cLng - halfLng).toFixed(5)},${(cLat + halfLat).toFixed(5)},${(cLng + halfLng).toFixed(5)}`;
+    const cacheKey = `${(cLat - halfLat).toFixed(3)},${(cLng - halfLng).toFixed(3)},${(cLat + halfLat).toFixed(3)},${(cLng + halfLng).toFixed(3)}`;
+    const cached = getCachedBounds(cacheKey);
+    if (cached) return cached;
+
     const elements = await queryOverpass(
       `[out:json][timeout:12];way["building"](${bbox});out geom 45;`,
     );
@@ -418,7 +463,9 @@ export const fetchOsmBuildingsInBounds = createServerFn({ method: "GET" })
       return z.footprint - a.footprint;
     });
 
-    return parsed.slice(0, 40);
+    const sliced = parsed.slice(0, 40);
+    if (sliced.length > 0) setCachedBounds(cacheKey, sliced);
+    return sliced;
   });
 
 export const lookupOsmBuildingAtPoint = createServerFn({ method: "GET" })
@@ -429,6 +476,10 @@ export const lookupOsmBuildingAtPoint = createServerFn({ method: "GET" })
     }),
   )
   .handler(async ({ data }): Promise<Building | null> => {
+    const ptKey = `${data.lat.toFixed(4)},${data.lng.toFixed(4)}`;
+    const cached = getCachedPoint(ptKey);
+    if (cached !== undefined) return cached;
+
     const elements = await queryOverpass(
       `[out:json][timeout:10];way["building"](around:35,${data.lat.toFixed(6)},${data.lng.toFixed(6)});out geom 8;`,
     );
@@ -436,11 +487,17 @@ export const lookupOsmBuildingAtPoint = createServerFn({ method: "GET" })
       .map(overpassElementToBuilding)
       .filter((b): b is Building => b !== null);
 
-    if (buildings.length === 0) return null;
+    if (buildings.length === 0) {
+      setCachedPoint(ptKey, null);
+      return null;
+    }
 
     // Prefer a polygon that contains the clicked coordinate
     const exact = buildings.find((b) => b.polygon && pointInPolygon(data.lat, data.lng, b.polygon));
-    if (exact) return exact;
+    if (exact) {
+      setCachedPoint(ptKey, exact);
+      return exact;
+    }
 
     // Otherwise nearest centroid
     buildings.sort((a, z) => {
@@ -448,5 +505,7 @@ export const lookupOsmBuildingAtPoint = createServerFn({ method: "GET" })
       const dz = Math.hypot(z.lat - data.lat, z.lng - data.lng);
       return da - dz;
     });
-    return buildings[0] ?? null;
+    const best = buildings[0] ?? null;
+    setCachedPoint(ptKey, best);
+    return best;
   });

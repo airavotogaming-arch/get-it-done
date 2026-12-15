@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   BUILDINGS,
   DEFAULT_CONFIG,
+  MAPDWELL_COLORS,
+  assessSolarTier,
+  buildingsToGeoJson,
   calc,
   defaultInputs,
   emiFor,
+  estimateBillScenario,
   fitPanelsOnRoof,
   panelLayoutFor,
   polygonAreaM2,
@@ -14,6 +18,7 @@ import {
   type Building,
 } from "./solar";
 import { validateInstallerLead } from "./leads";
+import { fmtInrCompact } from "./i18n";
 
 const building = (type: Building["type"], footprint = 164): Building => ({
   id: `test-${type}`,
@@ -190,11 +195,122 @@ describe("solar estimate formulas", () => {
   });
 });
 
+describe("Mapdwell solar tiers and GeoJSON export", () => {
+  it("keeps unanalysed buildings grey and never assigns tiers randomly", () => {
+    expect(
+      assessSolarTier(
+        { suitability: 95 },
+        { notSuitable: false, maxPanels: 20, isCalibrated: true },
+        false,
+      ),
+    ).toEqual({
+      tier: "unanalysed",
+      status: "not_analysed",
+    });
+    expect(
+      assessSolarTier(
+        { suitability: 88 },
+        { notSuitable: false, maxPanels: 12, isCalibrated: true },
+        true,
+      ),
+    ).toEqual({
+      tier: "excellent",
+      status: "verified",
+    });
+    expect(
+      assessSolarTier(
+        { suitability: 80 },
+        { notSuitable: false, maxPanels: 6, isCalibrated: false },
+        true,
+      ),
+    ).toEqual({
+      tier: "good",
+      status: "estimated",
+    });
+    expect(
+      assessSolarTier(
+        { suitability: 70 },
+        { notSuitable: false, maxPanels: 6, isCalibrated: false },
+        true,
+      ),
+    ).toEqual({
+      tier: "moderate",
+      status: "estimated",
+    });
+    expect(
+      assessSolarTier(
+        { suitability: 50 },
+        { notSuitable: false, maxPanels: 10, isCalibrated: false },
+        true,
+      ),
+    ).toEqual({
+      tier: "low",
+      status: "estimated",
+    });
+    expect(
+      assessSolarTier(
+        { suitability: 90 },
+        { notSuitable: true, maxPanels: 1, isCalibrated: false },
+        true,
+      ),
+    ).toEqual({
+      tier: "low",
+      status: "estimated",
+    });
+  });
+
+  it("exports valid RFC 7946 GeoJSON FeatureCollection with closed [lng, lat] rings and tier palettes", () => {
+    const sample = BUILDINGS.slice(0, 3);
+    const analyzedIds = new Set([sample[0]!.id]);
+    const fc = buildingsToGeoJson(
+      sample,
+      analyzedIds,
+      (b) => defaultInputs(b, DEFAULT_CONFIG),
+      DEFAULT_CONFIG,
+    );
+
+    expect(fc.type).toBe("FeatureCollection");
+    expect(fc.features).toHaveLength(3);
+
+    const first = fc.features[0]!;
+    expect(first.geometry.type).toBe("Polygon");
+    const ring = first.geometry.coordinates[0]!;
+    expect(ring.length).toBeGreaterThanOrEqual(4);
+    expect(ring[0]).toEqual(ring[ring.length - 1]);
+    // Longitude first (~72.9x), latitude second (~19.2x) for Thane
+    expect(ring[0]![0]).toBeGreaterThan(72.9);
+    expect(ring[0]![1]).toBeGreaterThan(19.1);
+    expect(first.properties.tier).not.toBe("unanalysed");
+    expect(first.properties.fillColor).toBe(MAPDWELL_COLORS[first.properties.tier].fill);
+
+    const unanalysedFeature = fc.features[1]!;
+    expect(unanalysedFeature.properties.tier).toBe("unanalysed");
+    expect(unanalysedFeature.properties.status).toBe("not_analysed");
+    expect(unanalysedFeature.properties.fillColor).toBe(MAPDWELL_COLORS.unanalysed.fill);
+  });
+});
+
 describe("panel placement", () => {
   it("places a small panel count as one tidy row, not scattered", () => {
     const fit = fitPanelsOnRoof(building("residential", 600), 4, 45);
     expect(fit.fittedCount).toBe(4);
     expect(fit.rows).toBe(1);
     expect(fit.cols).toBe(4);
+  });
+
+  it("computes bill drop and monthly savings from a custom monthly bill amount", () => {
+    const b = building("residential", 400);
+    const inp = defaultInputs(b, DEFAULT_CONFIG);
+    const s = estimateBillScenario(b, 8000, inp, DEFAULT_CONFIG);
+    expect(s.currentMonthlyBill).toBe(8000);
+    expect(s.monthlySavings).toBeGreaterThan(0);
+    expect(s.newMonthlyBill).toBe(Math.max(0, s.currentMonthlyBill - s.monthlySavings));
+    expect(s.recommendedPanels).toBeLessThanOrEqual(s.maxPanels);
+    expect(s.billCoverPct).toBeGreaterThan(0);
+    expect(s.billCoverPct).toBeLessThanOrEqual(100);
+    expect(fmtInrCompact(302400, "en")).toBe("₹3.02 Lakh");
+    expect(fmtInrCompact(12500000, "en")).toBe("₹1.25 Cr");
+    expect(fmtInrCompact(12900, "en")).toBe("₹12,900");
+    expect(fmtInrCompact(302400, "mr")).toBe("₹3.02 लाख");
   });
 });

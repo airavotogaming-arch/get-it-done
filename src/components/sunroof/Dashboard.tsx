@@ -9,6 +9,7 @@ import {
   Box,
   Building2,
   Check,
+  ChevronUp,
   Clock,
   FileDown,
   Focus,
@@ -18,6 +19,7 @@ import {
   LayoutGrid,
   Leaf,
   Loader2,
+  Map as MapIcon,
   Maximize,
   Minus,
   PiggyBank,
@@ -36,8 +38,8 @@ import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { fmt } from "@/lib/i18n";
-import { fetchSolarSizing } from "@/lib/ai";
+import { fmt, fmtInrCompact } from "@/lib/i18n";
+import { fetchSolarSizing, fetchSolarSources } from "@/lib/ai";
 import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
 import {
   calc,
@@ -53,9 +55,10 @@ import { SolarAdvisor } from "./SolarAdvisor";
 import { CountUp } from "./bits";
 import { MonthlyBars, SavingsArea } from "./charts";
 import {
+  AiBillCalculator,
   BuildingDetailsCard,
   BuildingPhotoDialog,
-  EmiCalculator,
+  DsmTerrainPreview,
   InstallerQuoteForm,
   PanelLayoutPreview,
 } from "./Part2Tools";
@@ -65,7 +68,12 @@ const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
 
 export default function Dashboard() {
   return (
-    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={["marker"]} region="IN" language="en">
+    <APIProvider
+      apiKey={GOOGLE_MAPS_API_KEY}
+      libraries={["marker", "places"]}
+      region="IN"
+      language="en"
+    >
       <DashboardContent />
     </APIProvider>
   );
@@ -91,6 +99,8 @@ function DashboardContent() {
     patchInputs,
     totalMwh,
     researchMap,
+    sourcesMap,
+    saveSourcesReport,
     sizingMap,
     saveSizing,
     downloadPdf,
@@ -98,18 +108,19 @@ function DashboardContent() {
 
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [arrayTab, setArrayTab] = useState<"monthly" | "savings" | "layout" | "math">("monthly");
-  const [step3Tab, setStep3Tab] = useState<"ai" | "emi" | "quote">("ai");
+  const [step3Tab, setStep3Tab] = useState<"ai" | "calc" | "quote">("ai");
   const [mapType, setMapType] = useState<"satellite" | "roadmap">("satellite");
   const [is3d, setIs3d] = useState(true);
   const [heading, setHeading] = useState(25);
-  const [showFlux, setShowFlux] = useState(true);
-  const [showFocus, setShowFocus] = useState(true);
+  const [showFlux, setShowFlux] = useState(false);
+  const [showFocus, setShowFocus] = useState(false);
   const [showMask, setShowMask] = useState(true);
-  const [showPanels, setShowPanels] = useState(true);
+  const [showPanels, setShowPanels] = useState(false);
   const [fluxMonth, setFluxMonth] = useState(2); // March peak default
   const [showHints, setShowHints] = useState(true);
   const [sizingLoadingId, setSizingLoadingId] = useState<string | null>(null);
   const [sizingError, setSizingError] = useState<string | null>(null);
+  const [sourcesLoadingId, setSourcesLoadingId] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -117,6 +128,7 @@ function DashboardContent() {
   const [searchingOsm, setSearchingOsm] = useState(false);
   const [loadingArea, setLoadingArea] = useState(false);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
+  const [mobileView, setMobileView] = useState<"map" | "card">("map");
   const map = useRef<MapController | null>(null);
   const searchSeq = useRef(0);
 
@@ -124,6 +136,7 @@ function DashboardContent() {
   const selected = buildings.find((b) => b.id === selectedId) ?? null;
   const inp = selected ? inputsFor(selected) : null;
   const research = selected ? researchMap[selected.id] : undefined;
+  const sourcesReport = selected ? sourcesMap[selected.id] : undefined;
   const sizing = selected ? sizingMap[selected.id] : undefined;
   const calibration = research?.calibration;
   const res = useMemo(
@@ -344,11 +357,48 @@ function DashboardContent() {
     [focusBuilding, t.osmNoBuildingAtPoint],
   );
 
+  const fetchedSourcesRef = useRef<Set<string>>(new Set());
+  const runSolarSources = useCallback(
+    async (b: Building) => {
+      setSourcesLoadingId(b.id);
+      const targetInp = inputsFor(b);
+      try {
+        const report = await fetchSolarSources({
+          buildingId: b.id,
+          buildingName: b.name,
+          lat: b.lat,
+          lng: b.lng,
+          buildingType: b.type,
+          tiltDeg: targetInp.roofTilt ?? 20,
+          orientation: targetInp.orientation ?? "south",
+          hasOsmPolygon: Boolean(b.polygon && b.polygon.length >= 3),
+          osmId: b.osmId,
+          footprintM2: b.footprint,
+          levels: b.levels,
+        });
+        saveSourcesReport(b.id, report);
+      } catch {
+        // Non-blocking enrichment; deterministic baseline stays ready
+      } finally {
+        setSourcesLoadingId((cur) => (cur === b.id ? null : cur));
+      }
+    },
+    [inputsFor, saveSourcesReport],
+  );
+
+  useEffect(() => {
+    if (step !== 1 || !selected) return;
+    if (sourcesMap[selected.id] || fetchedSourcesRef.current.has(selected.id)) return;
+    fetchedSourcesRef.current.add(selected.id);
+    void runSolarSources(selected);
+  }, [step, selected, sourcesMap, runSolarSources]);
+
   const analyze = () => {
     const target = selected ?? visible.find((b) => !analyzed.has(b.id)) ?? visible[0];
     if (!target) return;
     if (!selected) select(target.id);
     markAnalyzed(target.id);
+    void runSolarSources(target);
   };
 
   const matches = useMemo(() => {
@@ -374,7 +424,7 @@ function DashboardContent() {
       <SidebarNav onDashboardClick={() => setStep(0)} />
 
       {/* Full-bleed 3D Real Map Canvas */}
-      <div className="relative isolate z-0 h-[52vh] lg:fixed lg:inset-0 lg:h-auto">
+      <div className="fixed inset-0 z-0">
         <MapView
           buildings={visible}
           analyzed={analyzed}
@@ -399,7 +449,12 @@ function DashboardContent() {
         />
 
         {/* Left Vertical Layer Dock (matching reference Flux / Focus / Mask / 3D / Panels rail) */}
-        <div className="glass pointer-events-auto absolute left-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-center gap-1.5 rounded-2xl p-1.5 lg:left-20">
+        <div
+          className={cn(
+            "glass pointer-events-auto absolute left-2.5 top-[104px] z-20 flex-col items-center gap-1 rounded-2xl p-1 lg:left-20 lg:top-1/2 lg:flex lg:-translate-y-1/2 lg:gap-1.5 lg:p-1.5",
+            mobileView === "card" ? "hidden" : "flex",
+          )}
+        >
           <LayerDockButton
             active={showFlux}
             icon={Sun}
@@ -449,10 +504,10 @@ function DashboardContent() {
       </div>
 
       {/* Floating Guided Workspace */}
-      <div className="relative z-10 flex flex-col gap-3 p-3 pb-20 lg:pointer-events-none lg:fixed lg:inset-y-0 lg:left-16 lg:right-0 lg:justify-between lg:p-4">
+      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2 p-2.5 pb-[76px] lg:inset-y-0 lg:left-16 lg:right-0 lg:gap-3 lg:p-4 lg:pb-4">
         {/* Top Bar */}
-        <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
-          <div className="relative min-w-[200px] flex-1 lg:ml-[68px] lg:max-w-[270px] xl:max-w-xs">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2 lg:flex-nowrap">
+          <div className="order-1 relative min-w-0 flex-1 basis-[calc(100%-96px)] lg:order-none lg:ml-[68px] lg:max-w-[270px] lg:basis-auto xl:max-w-xs">
             <div className="glass pointer-events-auto flex h-10 items-center gap-2 rounded-full px-3.5">
               <Search className="size-4 shrink-0 text-muted-foreground" />
               <input
@@ -533,14 +588,14 @@ function DashboardContent() {
             )}
           </div>
 
-          <div className="glass pointer-events-auto flex h-10 shrink-0 items-center gap-1 rounded-full p-1">
+          <div className="order-3 glass pointer-events-auto flex h-9 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto no-scrollbar rounded-full p-1 sm:h-10 sm:gap-1 lg:order-none">
             {TYPES.map((ty) => (
               <button
                 key={ty}
                 onClick={() => toggleType(ty)}
                 aria-pressed={types.has(ty)}
                 className={cn(
-                  "h-8 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-muted-foreground transition-colors xl:px-3",
+                  "h-7 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold text-muted-foreground transition-colors sm:h-8 sm:px-2.5 sm:text-xs xl:px-3",
                   types.has(ty) && "bg-accent text-primary",
                 )}
               >
@@ -549,14 +604,14 @@ function DashboardContent() {
             ))}
           </div>
 
-          <div className="glass pointer-events-auto flex h-10 shrink-0 items-center gap-1 rounded-full p-1">
+          <div className="order-4 glass pointer-events-auto flex h-9 shrink-0 items-center gap-0.5 rounded-full p-1 sm:h-10 sm:gap-1 lg:order-none">
             {(["en", "mr"] as const).map((l) => (
               <button
                 key={l}
                 onClick={() => setLang(l)}
                 aria-pressed={lang === l}
                 className={cn(
-                  "h-8 whitespace-nowrap rounded-full px-2.5 text-xs font-semibold text-muted-foreground transition-colors",
+                  "h-7 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold text-muted-foreground transition-colors sm:h-8 sm:px-2.5 sm:text-xs",
                   lang === l && "bg-primary text-primary-foreground",
                 )}
               >
@@ -565,12 +620,12 @@ function DashboardContent() {
             ))}
           </div>
 
-          <div className="pointer-events-auto flex shrink-0 items-center gap-2 lg:ml-auto">
+          <div className="order-2 pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2 lg:order-none lg:ml-auto">
             <div className="glass hidden h-10 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-xs sm:flex">
               <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
               <span className="text-muted-foreground">{t.total}:</span>
               <span className="font-bold text-primary tabular-nums">
-                <CountUp value={totalMwh} digits={1} /> MWh
+                <CountUp value={(totalMwh * 1000) / 100000} digits={1} /> {t.lakhUnits}
               </span>
             </div>
             <Button
@@ -610,13 +665,30 @@ function DashboardContent() {
           </div>
         )}
 
-        {/* Middle Area: Right Floating Step Card (whole card swaps cleanly per step, no scroll) */}
-        <div className="flex min-h-0 flex-1 items-start justify-end">
+        {/* Middle Area: Right Floating Step Card with clean custom scrollbar (bottom sheet on mobile when expanded) */}
+        <div className="flex min-h-0 flex-1 items-end justify-end lg:items-start">
           {res && selected && inp ? (
             <aside
               key={step}
-              className="glass pointer-events-auto flex w-full flex-col rounded-2xl p-4 lg:w-[376px]"
+              className={cn(
+                "glass sr-scrollbar pointer-events-auto max-h-[55dvh] w-full flex-col overflow-y-auto rounded-2xl p-3.5 lg:flex lg:max-h-full lg:w-[380px] lg:p-4",
+                mobileView === "card" ? "flex" : "hidden",
+              )}
             >
+              {/* Mobile sheet header with 1-tap Full Map return */}
+              <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/70 pb-2 lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => setMobileView("map")}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary/15 px-3 text-xs font-bold text-primary transition-colors hover:bg-primary/25"
+                >
+                  <MapIcon className="size-3.5" />
+                  {t.mobileFullMap}
+                </button>
+                <span className="truncate text-[11px] font-bold tracking-wider text-muted-foreground">
+                  {steps[step]} · {step + 1}/4
+                </span>
+              </div>
               {/* STEP 0: BUILDING INSIGHTS */}
               {step === 0 && (
                 <div className="space-y-3">
@@ -642,9 +714,14 @@ function DashboardContent() {
                           next={t.next}
                           loadingLabel={t.photoLoading}
                           streetViewUnavailableLabel={t.photoStreetViewUnavailable}
+                          placePhotosLabel={t.photoViewPlace}
                           streetViewLabel={t.photoViewStreet}
                           satelliteLabel={t.photoViewSatellite}
                           fallbackButtonLabel={t.photoOpenStreetViewFallback}
+                          placesPermissionDeniedLabel={t.photoPlacesPermissionDenied}
+                          placesEmptyLabel={t.photoPlacesEmpty}
+                          openGoogleMapsLabel={t.photoOpenGoogleMaps}
+                          byAuthorLabel={t.photoByAuthor}
                           buttonClassName="h-7 px-2.5 text-xs"
                         />
                         <Link
@@ -671,6 +748,46 @@ function DashboardContent() {
                       {analyzed.has(selected.id) ? t.analyzed : t.analyze}
                     </Button>
                   </div>
+
+                  {/* Item 2: Immediate Bottom-Line Money Summary on First Card */}
+                  <div className="rounded-xl border border-primary/30 bg-primary/10 p-2.5">
+                    <div className="mb-1.5 text-[10px] font-bold tracking-wide text-primary uppercase">
+                      {t.bottomLineTitle}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      <div className="min-w-0">
+                        <span className="block truncate text-[10px] text-muted-foreground">
+                          {t.estNetCost}
+                        </span>
+                        <b className="tabular-nums text-foreground">
+                          {fmtInrCompact(res.netCost, lang)}
+                        </b>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="block truncate text-[10px] text-muted-foreground">
+                          {t.monthlyBillDrop}
+                        </span>
+                        <b className="tabular-nums text-primary">
+                          {fmtInrCompact(Math.max(0, inp.bill - res.annualSavings / 12), lang)}/mo
+                        </b>
+                      </div>
+                      <div className="min-w-0">
+                        <span className="block truncate text-[10px] text-muted-foreground">
+                          {t.freePowerAfter}
+                        </span>
+                        <b className="tabular-nums text-foreground">
+                          {fmt(res.payback, 1)} {t.years}
+                        </b>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Item 3: Clarify Housing Society Common-Area Meter */}
+                  {selected.type === "society" && (
+                    <p className="rounded-xl border border-border bg-accent/60 px-2.5 py-2 text-[11px] leading-snug text-foreground/90">
+                      {t.societyMeterBanner}
+                    </p>
+                  )}
 
                   <div className="space-y-1.5 border-b border-border pb-2.5 text-xs">
                     <InsightRow
@@ -755,7 +872,7 @@ function DashboardContent() {
                     <GaugeCard
                       title={t.energyOutputGauge}
                       pct={Math.min(100, res.billCover * 100)}
-                      value={`${fmt(res.yearlyKwh)} kWh`}
+                      value={`${fmt(res.yearlyKwh)} ${t.unitsUnit}`}
                       icon={Zap}
                       tone="emerald"
                     />
@@ -809,7 +926,7 @@ function DashboardContent() {
                   <div className="rounded-xl border border-border bg-background/45 p-3">
                     <Control
                       label={t.solarFluxLabel}
-                      value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} kWh`}
+                      value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} ${t.unitsUnit}`}
                     >
                       <Slider
                         min={0}
@@ -894,6 +1011,96 @@ function DashboardContent() {
                       osm: "OSM ID",
                     }}
                   />
+
+                  <div className="rounded-xl border border-border bg-background/45 p-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-primary">
+                        {sourcesLoadingId === selected.id ? (
+                          <Loader2 className="size-3.5 animate-spin" />
+                        ) : (
+                          <Globe className="size-3.5" />
+                        )}
+                        {t.dataSourcesTitle}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={sourcesLoadingId === selected.id}
+                        onClick={() => void runSolarSources(selected)}
+                        className="rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-foreground hover:text-primary disabled:opacity-50"
+                      >
+                        {sourcesLoadingId === selected.id ? "…" : t.analyze}
+                      </button>
+                    </div>
+                    {sourcesLoadingId === selected.id && !sourcesReport ? (
+                      <p className="mt-1.5 text-[11px] text-muted-foreground">
+                        {t.analyzingSources}
+                      </p>
+                    ) : sourcesReport ? (
+                      <div className="mt-2 space-y-1.5">
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                          <div className="rounded-lg border border-border/70 bg-background/50 px-2 py-1">
+                            <span className="block text-[10px] text-muted-foreground">
+                              {t.terrainElevationLabel}
+                            </span>
+                            <b className="tabular-nums text-foreground">
+                              {sourcesReport.terrainElevationM !== null
+                                ? `${sourcesReport.terrainElevationM} m ASL`
+                                : "—"}
+                            </b>
+                          </div>
+                          <div className="rounded-lg border border-border/70 bg-background/50 px-2 py-1">
+                            <span className="block text-[10px] text-muted-foreground">
+                              {t.horizonShadowLabel}
+                            </span>
+                            <b className="tabular-nums text-foreground">
+                              {(sourcesReport.horizonShadePct ?? 0).toFixed(1)}% /{" "}
+                              {(sourcesReport.neighborShadePct ?? 0).toFixed(1)}%
+                            </b>
+                          </div>
+                        </div>
+                        {sourcesReport.dsmGrid && (
+                          <DsmTerrainPreview
+                            grid={sourcesReport.dsmGrid}
+                            label={t.dsmReliefLabel}
+                            surfaceM={sourcesReport.dsmSurfaceM}
+                            groundM={sourcesReport.dsmGroundM}
+                            reliefM={sourcesReport.dsmReliefM}
+                          />
+                        )}
+                        <details className="rounded-lg border border-border/60 bg-background/40 px-2 py-1.5">
+                          <summary className="cursor-pointer select-none text-[10px] font-semibold text-muted-foreground hover:text-foreground">
+                            {t.technicalProofToggle}
+                          </summary>
+                          <div className="mt-1.5 space-y-1">
+                            {sourcesReport.providers.slice(0, 4).map((p) => (
+                              <div
+                                key={p.id}
+                                className="flex items-center justify-between gap-2 text-[10px]"
+                              >
+                                <span className="truncate text-muted-foreground">{p.name}</span>
+                                <span
+                                  className={cn(
+                                    "shrink-0 rounded px-1.5 py-0.5 font-semibold",
+                                    p.status === "measured"
+                                      ? "bg-primary/15 text-primary"
+                                      : p.status === "modelled"
+                                        ? "bg-amber-500/15 text-amber-300"
+                                        : "bg-muted text-muted-foreground",
+                                  )}
+                                >
+                                  {p.status === "measured"
+                                    ? t.sourceMeasured
+                                    : p.status === "modelled"
+                                      ? t.sourceModelled
+                                      : t.sourceUnavailable}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               )}
 
@@ -978,18 +1185,22 @@ function DashboardContent() {
                     <Stat
                       icon={Wallet}
                       label={t.annualSavings}
-                      value={`₹${fmt(res.annualSavings)}`}
+                      value={fmtInrCompact(res.annualSavings, lang)}
                     />
                     <Stat
                       icon={Clock}
                       label={t.payback}
                       value={`${fmt(res.payback, 1)} ${t.years}`}
                     />
-                    <Stat icon={PiggyBank} label={t.netCost} value={`₹${fmt(res.netCost)}`} />
+                    <Stat
+                      icon={PiggyBank}
+                      label={t.netCost}
+                      value={fmtInrCompact(res.netCost, lang)}
+                    />
                     <Stat
                       icon={TrendingUp}
                       label={t.net25}
-                      value={`₹${fmt(res.cumulative[25] ?? 0)}`}
+                      value={fmtInrCompact(res.cumulative[25] ?? 0, lang)}
                     />
                   </div>
 
@@ -1008,7 +1219,7 @@ function DashboardContent() {
                     </div>
                     {res.subsidy > 0 && (
                       <span className="text-[11px] font-semibold text-primary tabular-nums">
-                        −₹{fmt(res.subsidy)}
+                        −{fmtInrCompact(res.subsidy, lang)}
                       </span>
                     )}
                   </div>
@@ -1115,7 +1326,7 @@ function DashboardContent() {
                     {(
                       [
                         ["ai", t.tabAi],
-                        ["emi", t.tabEmi],
+                        ["calc", t.tabBillCalc],
                         ["quote", t.tabQuotes],
                       ] as const
                     ).map(([id, label]) => (
@@ -1147,39 +1358,37 @@ function DashboardContent() {
                     />
                   )}
 
-                  {step3Tab === "emi" && (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-3 gap-2 rounded-xl border border-border bg-background/45 p-2.5 text-xs">
-                        <div>
-                          <span className="block text-[10px] text-muted-foreground">
-                            {t.grossCost}
-                          </span>
-                          <b className="tabular-nums">₹{fmt(res.grossCost)}</b>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-muted-foreground">
-                            {t.subsidyAmount}
-                          </span>
-                          <b className="tabular-nums text-primary">−₹{fmt(res.subsidy)}</b>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-muted-foreground">
-                            {t.netCost}
-                          </span>
-                          <b className="tabular-nums">₹{fmt(res.netCost)}</b>
-                        </div>
-                      </div>
-                      <EmiCalculator
-                        principal={res.netCost}
-                        savings={res.annualSavings / 12}
-                        title={t.emiTitle}
-                        rateLabel={t.interestRate}
-                        monthsLabel={t.loanMonths}
-                        emiLabel={t.monthlyEmi}
-                        compareLabel={t.monthlySavings}
-                        className="border-border/70 bg-background/40"
-                      />
-                    </div>
+                  {step3Tab === "calc" && (
+                    <AiBillCalculator
+                      building={selected}
+                      inputs={inp}
+                      cfg={cfg}
+                      calibration={calibration ?? undefined}
+                      lang={lang}
+                      onApplyBill={(amt) => patchInputs(selected.id, { bill: amt, panels: null })}
+                      labels={{
+                        title: t.billCalcTitle,
+                        subtitle: t.billCalcSubtitle,
+                        currentBillLabel: t.currentBillLabel,
+                        billAfterSolar: t.billAfterSolar,
+                        monthlySavings: t.monthlySavings,
+                        annualSavings: t.annualSavingsCalc,
+                        recommendedSolar: t.recommendedSolarLabel,
+                        netAfterSubsidy: t.netAfterSubsidy,
+                        paybackAnd25Yr: t.paybackAnd25Yr,
+                        askAiBtn: t.billCalcBtn,
+                        loadingLabel: t.billCalcLoading,
+                        applyLabel: t.billCalcApply,
+                        appliedLabel: t.billCalcApplied,
+                        aiVerdictTitle: t.billCalcAiVerdict,
+                        roofCapNote: t.billCalcRoofCapNote,
+                        unitsTemplate: t.billCalcUnitsPerMonth,
+                        yearsUnit: t.years,
+                        panelsUnit: t.panels,
+                        aiErrorLabel: t.aiError,
+                      }}
+                      className="border-border/70 bg-background/40"
+                    />
                   )}
 
                   {step3Tab === "quote" && (
@@ -1199,16 +1408,103 @@ function DashboardContent() {
               )}
             </aside>
           ) : (
-            <div className="glass pointer-events-auto rounded-2xl p-4 text-sm text-muted-foreground">
+            <div
+              className={cn(
+                "glass pointer-events-auto rounded-2xl p-4 text-sm text-muted-foreground lg:block",
+                mobileView === "card" ? "block" : "hidden",
+              )}
+            >
               {t.pick}
             </div>
           )}
         </div>
 
+        {/* Mobile Full-Map Controls + Compact Peek Card (< lg when map is active) */}
+        {mobileView === "map" && (
+          <div className="flex shrink-0 flex-col gap-2 lg:hidden">
+            <div className="pointer-events-auto flex items-center justify-end gap-1.5 self-end">
+              <button
+                type="button"
+                onClick={() => map.current?.zoomIn()}
+                title={t.zoomIn}
+                aria-label={t.zoomIn}
+                className="glass grid size-9 place-items-center rounded-xl transition-colors hover:text-primary"
+              >
+                <Plus className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => map.current?.zoomOut()}
+                title={t.zoomOut}
+                aria-label={t.zoomOut}
+                className="glass grid size-9 place-items-center rounded-xl transition-colors hover:text-primary"
+              >
+                <Minus className="size-4" />
+              </button>
+              <button
+                type="button"
+                onClick={fullscreen}
+                title={t.fullscreen}
+                aria-label={t.fullscreen}
+                className="glass grid size-9 place-items-center rounded-xl transition-colors hover:text-primary"
+              >
+                <Maximize className="size-4" />
+              </button>
+            </div>
+
+            {res && selected ? (
+              <div className="glass pointer-events-auto flex w-full items-center justify-between gap-2.5 rounded-2xl border-primary/35 px-3 py-2.5 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => setMobileView("card")}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Building2 className="size-3.5 shrink-0 text-primary" />
+                    <span className="truncate text-sm font-bold text-foreground">
+                      {selected.name}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground tabular-nums">
+                    <span>
+                      {res.panels} {t.panels}
+                    </span>
+                    <span>·</span>
+                    <span className="font-semibold text-foreground">
+                      {fmtInrCompact(res.netCost, lang)}
+                    </span>
+                    <span>·</span>
+                    <span className="font-semibold text-primary">
+                      −{fmtInrCompact(Math.round(res.annualSavings / 12), lang)}/mo
+                    </span>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileView("card")}
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-primary px-3 text-xs font-bold text-primary-foreground shadow-sm"
+                >
+                  {t.mobileShowCard}
+                  <ChevronUp className="size-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="glass pointer-events-auto rounded-2xl px-3.5 py-2.5 text-xs text-muted-foreground">
+                {t.pick}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Bottom Dock: Guided Hint Popover + Next/Back Step Pill + Map Zoom/Hints Controls */}
-        <div className="flex flex-col items-center gap-2 lg:relative">
+        <div
+          className={cn(
+            "shrink-0 flex-col items-center gap-2 lg:relative lg:flex",
+            mobileView === "card" ? "flex" : "hidden",
+          )}
+        >
           {showHints && (
-            <div className="glass pointer-events-auto max-w-md rounded-2xl border-primary/35 px-4 py-3 text-xs shadow-xl">
+            <div className="glass pointer-events-auto hidden max-w-md rounded-2xl border-primary/35 px-4 py-3 text-xs shadow-xl lg:block">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-bold text-primary">
                   <Sparkles className="size-3.5" />
@@ -1286,8 +1582,8 @@ function DashboardContent() {
               </button>
             </div>
 
-            {/* Bottom-Right Compact Controls + Show Hints Switch */}
-            <div className="pointer-events-auto flex items-center gap-1.5">
+            {/* Bottom-Right Compact Controls + Show Hints Switch (desktop; mobile uses map view buttons) */}
+            <div className="pointer-events-auto hidden items-center gap-1.5 lg:flex">
               <label className="glass flex h-10 cursor-pointer items-center gap-2 rounded-full px-3 text-xs font-medium">
                 <HelpCircle className="size-3.5 text-primary" />
                 <span className="whitespace-nowrap">{t.showHints}</span>
@@ -1346,13 +1642,13 @@ function LayerDockButton({
       aria-pressed={active}
       title={label}
       className={cn(
-        "flex w-12 flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold transition-colors",
+        "flex w-9 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[9px] font-semibold transition-colors lg:w-12 lg:gap-1 lg:py-2 lg:text-[10px]",
         active
           ? "bg-primary/20 text-primary ring-1 ring-primary/40"
           : "text-muted-foreground hover:bg-accent hover:text-foreground",
       )}
     >
-      <Icon className="size-4" />
+      <Icon className="size-3.5 lg:size-4" />
       <span className="leading-none">{label}</span>
     </button>
   );

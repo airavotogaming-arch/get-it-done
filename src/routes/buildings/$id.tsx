@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { APIProvider } from "@vis.gl/react-google-maps";
-import { ArrowLeft, Check, FileDown, MapPin, RotateCcw, Sun } from "lucide-react";
+import { ArrowLeft, Check, FileDown, Globe, Loader2, MapPin, RotateCcw, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AiAdvisor } from "@/components/sunroof/AiAdvisor";
 import { Slider } from "@/components/ui/slider";
@@ -11,13 +11,15 @@ import { SolarAdvisor } from "@/components/sunroof/SolarAdvisor";
 import { CountUp, Ring } from "@/components/sunroof/bits";
 import { MonthlyBars, SavingsArea } from "@/components/sunroof/charts";
 import {
+  AiBillCalculator,
   BuildingDetailsCard,
   BuildingPhotoDialog,
-  EmiCalculator,
+  DsmTerrainPreview,
   InstallerQuoteForm,
   PanelLayoutPreview,
 } from "@/components/sunroof/Part2Tools";
-import { fmt } from "@/lib/i18n";
+import { fmt, fmtInrCompact } from "@/lib/i18n";
+import { fetchSolarSources } from "@/lib/ai";
 import { BUILDINGS, calc, defaultInputs, fitPanelsOnRoof } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 
@@ -47,7 +49,7 @@ export const Route = createFileRoute("/buildings/$id")({
 
 function BuildingDetailRoute() {
   return (
-    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} region="IN" language="en">
+    <APIProvider apiKey={GOOGLE_MAPS_API_KEY} libraries={["places"]} region="IN" language="en">
       <BuildingDetailPage />
     </APIProvider>
   );
@@ -67,13 +69,17 @@ function BuildingDetailPage() {
     patchInputs,
     setSelectedId,
     researchMap,
+    sourcesMap,
+    saveSourcesReport,
     downloadPdf,
   } = useSolar();
 
   const building = buildings.find((b) => b.id === id);
+  const [loadingSources, setLoadingSources] = useState(false);
 
   const inp = building ? inputsFor(building) : null;
   const calibration = building ? researchMap[building.id]?.calibration : undefined;
+  const sourcesReport = building ? sourcesMap[building.id] : undefined;
   const res = useMemo(
     () => (building && inp ? calc(building, inp, cfg, calibration ?? undefined) : null),
     [building, inp, cfg, calibration],
@@ -82,6 +88,37 @@ function BuildingDetailPage() {
     () => (building && res && inp ? fitPanelsOnRoof(building, res.panels, inp.roofPct) : null),
     [building, res, inp],
   );
+
+  useEffect(() => {
+    if (!building || !inp || sourcesMap[building.id]) return;
+    let active = true;
+    setLoadingSources(true);
+    void fetchSolarSources({
+      buildingId: building.id,
+      buildingName: building.name,
+      lat: building.lat,
+      lng: building.lng,
+      buildingType: building.type,
+      tiltDeg: inp.roofTilt ?? 20,
+      orientation: inp.orientation ?? "south",
+      hasOsmPolygon: Boolean(building.polygon && building.polygon.length >= 3),
+      osmId: building.osmId,
+      footprintM2: building.footprint,
+      levels: building.levels,
+    })
+      .then((report) => {
+        if (active) saveSourcesReport(building.id, report);
+      })
+      .catch(() => {
+        // Non-blocking fallback
+      })
+      .finally(() => {
+        if (active) setLoadingSources(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [building, inp, sourcesMap, saveSourcesReport]);
 
   if (!building || !inp || !res) {
     return (
@@ -189,9 +226,14 @@ function BuildingDetailPage() {
             next={t.next}
             loadingLabel={t.photoLoading}
             streetViewUnavailableLabel={t.photoStreetViewUnavailable}
+            placePhotosLabel={t.photoViewPlace}
             streetViewLabel={t.photoViewStreet}
             satelliteLabel={t.photoViewSatellite}
             fallbackButtonLabel={t.photoOpenStreetViewFallback}
+            placesPermissionDeniedLabel={t.photoPlacesPermissionDenied}
+            placesEmptyLabel={t.photoPlacesEmpty}
+            openGoogleMapsLabel={t.photoOpenGoogleMaps}
+            byAuthorLabel={t.photoByAuthor}
           />
           <span className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
             {t.sourceNote}
@@ -212,18 +254,108 @@ function BuildingDetailPage() {
           }}
         />
       </div>
+
+      <div className="mb-6 rounded-xl border border-border bg-card p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {loadingSources ? (
+              <Loader2 className="size-4 animate-spin text-primary" />
+            ) : (
+              <Globe className="size-4 text-primary" />
+            )}
+            <h2 className="text-sm font-bold">{t.dataSourcesTitle}</h2>
+          </div>
+          {sourcesReport && (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t.terrainElevationLabel}:{" "}
+              {sourcesReport.terrainElevationM !== null
+                ? `${sourcesReport.terrainElevationM} m ASL`
+                : "—"}{" "}
+              · {t.horizonShadowLabel}: {(sourcesReport.horizonShadePct ?? 0).toFixed(1)}% /{" "}
+              {(sourcesReport.neighborShadePct ?? 0).toFixed(1)}%
+            </span>
+          )}
+        </div>
+        {loadingSources && !sourcesReport ? (
+          <p className="text-xs text-muted-foreground">{t.analyzingSources}</p>
+        ) : sourcesReport ? (
+          <div className="grid gap-4 lg:grid-cols-12">
+            {sourcesReport.dsmGrid && (
+              <div className="lg:col-span-4">
+                <DsmTerrainPreview
+                  grid={sourcesReport.dsmGrid}
+                  label={t.dsmReliefLabel}
+                  surfaceM={sourcesReport.dsmSurfaceM}
+                  groundM={sourcesReport.dsmGroundM}
+                  reliefM={sourcesReport.dsmReliefM}
+                />
+              </div>
+            )}
+            <div
+              className={
+                sourcesReport.dsmGrid
+                  ? "grid gap-2.5 sm:grid-cols-2 lg:col-span-8"
+                  : "grid gap-2.5 sm:grid-cols-2 lg:col-span-12 lg:grid-cols-3"
+              }
+            >
+              {sourcesReport.providers.map((p) => (
+                <div key={p.id} className="rounded-lg border border-border/70 bg-background/45 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">{p.name}</span>
+                    <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                      {p.status === "measured"
+                        ? t.sourceMeasured
+                        : p.status === "modelled"
+                          ? t.sourceModelled
+                          : t.sourceUnavailable}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs font-medium text-foreground">{p.summary}</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">{p.detail}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
       <div className="mb-6 grid gap-4 lg:grid-cols-2">
         <PanelLayoutPreview count={res.panels} label={t.panelLayout} />
-        <EmiCalculator
-          principal={res.netCost}
-          savings={res.annualSavings / 12}
-          title={t.emiTitle}
-          rateLabel={t.interestRate}
-          monthsLabel={t.loanMonths}
-          emiLabel={t.monthlyEmi}
-          compareLabel={t.monthlySavings}
+        <AiBillCalculator
+          building={building}
+          inputs={inp}
+          cfg={cfg}
+          calibration={calibration ?? undefined}
+          lang={lang}
+          onApplyBill={(amt) => patchInputs(building.id, { bill: amt, panels: null })}
+          labels={{
+            title: t.billCalcTitle,
+            subtitle: t.billCalcSubtitle,
+            currentBillLabel: t.currentBillLabel,
+            billAfterSolar: t.billAfterSolar,
+            monthlySavings: t.monthlySavings,
+            annualSavings: t.annualSavingsCalc,
+            recommendedSolar: t.recommendedSolarLabel,
+            netAfterSubsidy: t.netAfterSubsidy,
+            paybackAnd25Yr: t.paybackAnd25Yr,
+            askAiBtn: t.billCalcBtn,
+            loadingLabel: t.billCalcLoading,
+            applyLabel: t.billCalcApply,
+            appliedLabel: t.billCalcApplied,
+            aiVerdictTitle: t.billCalcAiVerdict,
+            roofCapNote: t.billCalcRoofCapNote,
+            unitsTemplate: t.billCalcUnitsPerMonth,
+            yearsUnit: t.years,
+            panelsUnit: t.panels,
+            aiErrorLabel: t.aiError,
+          }}
         />
       </div>
+
+      {building.type === "society" && (
+        <div className="mb-6 rounded-xl border border-primary/30 bg-primary/10 px-4 py-3 text-xs leading-relaxed text-foreground">
+          {t.societyMeterBanner}
+        </div>
+      )}
 
       {/* Primary KPI strip */}
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -240,28 +372,20 @@ function BuildingDetailPage() {
           label={t.yearlyGeneration}
           value={
             <>
-              <CountUp value={res.yearlyKwh} /> kWh
+              <CountUp value={res.yearlyKwh} /> {t.unitsUnit}
             </>
           }
           detail={`${fmt(res.billCover * 100)}% ${t.billCover}`}
         />
         <MetricCard
           label={t.annualSavings}
-          value={
-            <>
-              ₹<CountUp value={res.annualSavings} />
-            </>
-          }
+          value={fmtInrCompact(res.annualSavings, lang)}
           detail={`${t.payback}: ${fmt(res.payback, 1)} ${t.years}`}
         />
         <MetricCard
           label={t.netCost}
-          value={
-            <>
-              ₹<CountUp value={res.netCost} />
-            </>
-          }
-          detail={`${t.subsidyAmount}: ₹${fmt(res.subsidy)}`}
+          value={fmtInrCompact(res.netCost, lang)}
+          detail={`${t.subsidyAmount}: ${fmtInrCompact(res.subsidy, lang)}`}
         />
       </div>
 

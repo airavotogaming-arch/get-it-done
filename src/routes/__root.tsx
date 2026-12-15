@@ -82,13 +82,17 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "SunRoof Thane" },
-      { name: "description", content: "Rooftop solar potential estimator for Thane, Maharashtra." },
-      { name: "author", content: "SunRoof Thane" },
-      { property: "og:title", content: "SunRoof Thane" },
+      { title: "Thane Solar Intelligence — Google Maps Solar Potential Explorer" },
+      {
+        name: "description",
+        content:
+          "Interactive Google Maps rooftop solar potential explorer for Thane, Maharashtra using OpenStreetMap footprints, PVGIS, ISRO VEDAS, and MSEDCL tariffs.",
+      },
+      { name: "author", content: "Thane Solar Intelligence" },
+      { property: "og:title", content: "Thane Solar Intelligence" },
       {
         property: "og:description",
-        content: "Rooftop solar potential estimator for Thane, Maharashtra.",
+        content: "Interactive Google Maps rooftop solar potential explorer for Thane, Maharashtra.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

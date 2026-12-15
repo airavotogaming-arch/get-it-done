@@ -1,4 +1,4 @@
-import type { SiteSolarCalibration } from "./solar";
+import type { SiteSolarCalibration, SolarSourcesReport } from "./solar";
 
 export interface SolarAdvisorContext {
   buildingName: string;
@@ -255,4 +255,87 @@ export async function fetchPeakSunRecord(
   }
 
   return (await res.json()) as PeakSunRecordResult;
+}
+
+export async function fetchSolarSources(
+  params: {
+    buildingId: string;
+    buildingName: string;
+    lat: number;
+    lng: number;
+    buildingType: "residential" | "commercial" | "society";
+    tiltDeg: number;
+    orientation: "south" | "east-west" | "north";
+    hasOsmPolygon: boolean;
+    osmId?: number | undefined;
+    footprintM2: number;
+    levels?: number | undefined;
+  },
+  signal?: AbortSignal | undefined,
+): Promise<SolarSourcesReport> {
+  const res = await fetch("/api/solar-sources", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `HTTP_${res.status}`);
+  }
+
+  return (await res.json()) as SolarSourcesReport;
+}
+
+export interface BillCalculatorAiResult {
+  headline: string;
+  summary: string;
+  nextStep: string;
+  model: string;
+}
+
+export async function fetchBillCalculatorAnalysis(
+  params: {
+    buildingName: string;
+    locality: string;
+    buildingType: "residential" | "commercial" | "society";
+    currentMonthlyBill: number;
+    newMonthlyBill: number;
+    monthlySavings: number;
+    annualSavings: number;
+    estimatedMonthlyKwh: number;
+    billCoverPct: number;
+    recommendedPanels: number;
+    maxPanels: number;
+    systemKw: number;
+    recommendedInverterKw: number;
+    yearlyKwh: number;
+    grossCost: number;
+    subsidy: number;
+    netCost: number;
+    paybackYears: number;
+    net25YearSavings: number;
+    tariff: number;
+    estimatedSanctionedLoadKw: number;
+    exceedsSanctionedLoad: boolean;
+    roofCapped: boolean;
+    dcrRequired: boolean;
+    lang: "en" | "mr";
+  },
+  signal?: AbortSignal | undefined,
+): Promise<BillCalculatorAiResult> {
+  const res = await fetch("/api/bill-calculator", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `HTTP_${res.status}`);
+  }
+
+  return (await res.json()) as BillCalculatorAiResult;
 }

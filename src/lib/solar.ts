@@ -402,6 +402,537 @@ const RAW_OSM_BUILDINGS: RawOsmSeed[] = [
       [19.208429, 72.970021],
     ],
   },
+  {
+    id: "osm-353408201",
+    osmId: 353408201,
+    name: "Jupiter Hospital",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Eastern Express Highway, Majiwada, Thane (W) 400601",
+    type: "commercial",
+    levels: 9,
+    suitability: 91,
+    polygon: [
+      [19.209838, 72.972888],
+      [19.209392, 72.972427],
+      [19.209849, 72.971925],
+      [19.209965, 72.972047],
+      [19.209975, 72.972057],
+      [19.210021, 72.972008],
+      [19.210107, 72.972099],
+      [19.209742, 72.972489],
+      [19.209889, 72.972643],
+      [19.209917, 72.972612],
+      [19.210009, 72.972709],
+    ],
+  },
+  {
+    id: "osm-725461236",
+    osmId: 725461236,
+    name: "Eternity Mall",
+    locality: "Teen Hath Naka",
+    localityMr: "तीन हात नाका",
+    address: "LBS Marg, Teen Hath Naka, Thane (W) 400604",
+    type: "commercial",
+    levels: 4,
+    suitability: 90,
+    polygon: [
+      [19.186809, 72.962549],
+      [19.187086, 72.963341],
+      [19.187283, 72.963273],
+      [19.187329, 72.963233],
+      [19.187466, 72.963008],
+      [19.187458, 72.962946],
+      [19.187195, 72.962394],
+    ],
+  },
+  {
+    id: "osm-234977124",
+    osmId: 234977124,
+    name: "Lake City Mall",
+    locality: "Kapurbawdi",
+    localityMr: "कापूरबावडी",
+    address: "Agra Road, Kapurbawdi Junction, Thane (W) 400607",
+    type: "commercial",
+    levels: 4,
+    suitability: 89,
+    polygon: [
+      [19.217109, 72.97997],
+      [19.217028, 72.979469],
+      [19.216861, 72.979458],
+      [19.216861, 72.979117],
+      [19.216937, 72.978753],
+      [19.216998, 72.978704],
+      [19.217058, 72.978688],
+      [19.217132, 72.978745],
+      [19.217243, 72.978871],
+      [19.217264, 72.978916],
+      [19.217418, 72.979927],
+    ],
+  },
+  {
+    id: "osm-390037567",
+    osmId: 390037567,
+    name: "DMart Head Office",
+    locality: "Wagle Estate",
+    localityMr: "वागळे इस्टेट",
+    address: "Anjaneya Premises, Wagle Industrial Estate, Thane (W) 400604",
+    type: "commercial",
+    levels: 5,
+    suitability: 89,
+    polygon: [
+      [19.203612, 72.953595],
+      [19.204041, 72.953727],
+      [19.203955, 72.954097],
+      [19.203504, 72.953957],
+    ],
+  },
+  {
+    id: "osm-352808017",
+    osmId: 352808017,
+    name: "DMart (Kolshet)",
+    locality: "Kolshet",
+    localityMr: "कोळशेत",
+    address: "Kolshet Road, Dokali Pada, Thane (W) 400607",
+    type: "commercial",
+    levels: 2,
+    suitability: 86,
+    polygon: [
+      [19.223934, 72.979459],
+      [19.223758, 72.979478],
+      [19.22374, 72.97929],
+      [19.223916, 72.979271],
+    ],
+  },
+  {
+    id: "osm-930747034",
+    osmId: 930747034,
+    name: "Sheth Cnergy",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Pokhran Road 1, Majiwada, Thane (W) 400606",
+    type: "commercial",
+    levels: 13,
+    suitability: 88,
+    polygon: [
+      [19.213117, 72.976208],
+      [19.212815, 72.976719],
+      [19.212279, 72.976208],
+      [19.21248, 72.975917],
+    ],
+  },
+  {
+    id: "osm-352804460",
+    osmId: 352804460,
+    name: "Balaji Infotech Park",
+    locality: "Wagle Estate",
+    localityMr: "वागळे इस्टेट",
+    address: "Road No. 16A, Ambica Nagar, Wagle Estate, Thane (W) 400604",
+    type: "commercial",
+    levels: 10,
+    suitability: 85,
+    polygon: [
+      [19.201621, 72.954778],
+      [19.201629, 72.954991],
+      [19.201449, 72.954999],
+      [19.201441, 72.954785],
+    ],
+  },
+  {
+    id: "osm-917432976",
+    osmId: 917432976,
+    name: "Bayer House",
+    locality: "Hiranandani Estate",
+    localityMr: "हिरानंदानी इस्टेट",
+    address: "Central Avenue, Hiranandani Estate, Thane (W) 400607",
+    type: "commercial",
+    levels: 6,
+    suitability: 88,
+    polygon: [
+      [19.260873, 72.984162],
+      [19.260682, 72.984701],
+      [19.260508, 72.984631],
+      [19.260699, 72.984093],
+    ],
+  },
+  {
+    id: "osm-319269230",
+    osmId: 319269230,
+    name: "Oscar Hospital",
+    locality: "Manpada",
+    localityMr: "मानपाडा",
+    address: "Tikujini Wadi Road, Manpada, Thane (W) 400607",
+    type: "commercial",
+    levels: 4,
+    suitability: 84,
+    polygon: [
+      [19.236717, 72.974276],
+      [19.236922, 72.974306],
+      [19.236951, 72.97408],
+      [19.236746, 72.97405],
+    ],
+  },
+  {
+    id: "osm-352789582",
+    osmId: 352789582,
+    name: "EuroSchool Thane",
+    locality: "Kasarvadavali",
+    localityMr: "कासारवडवली",
+    address: "Off Ghodbunder Road, Kasarvadavali, Thane (W) 400615",
+    type: "commercial",
+    levels: 4,
+    suitability: 90,
+    polygon: [
+      [19.259529, 72.955941],
+      [19.259442, 72.955899],
+      [19.259457, 72.955864],
+      [19.259414, 72.955843],
+      [19.259401, 72.955874],
+      [19.259208, 72.95578],
+      [19.259224, 72.955742],
+      [19.259171, 72.955716],
+      [19.259157, 72.95575],
+      [19.259077, 72.955711],
+      [19.259153, 72.955535],
+      [19.259216, 72.955565],
+      [19.259232, 72.955527],
+      [19.259175, 72.955499],
+      [19.259258, 72.955306],
+      [19.259417, 72.955383],
+      [19.259325, 72.955596],
+      [19.259435, 72.955649],
+      [19.259524, 72.955443],
+      [19.259711, 72.955534],
+      [19.25963, 72.955722],
+      [19.259559, 72.955688],
+      [19.259539, 72.955733],
+      [19.259605, 72.955765],
+    ],
+  },
+  {
+    id: "osm-725445819",
+    osmId: 725445819,
+    name: "Rustomjee Urbania Athena",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Rustomjee Urbania, Majiwada, Thane (W) 400601",
+    type: "society",
+    levels: 27,
+    suitability: 84,
+    polygon: [
+      [19.211933, 72.985879],
+      [19.211711, 72.985866],
+      [19.211729, 72.985646],
+      [19.211965, 72.985667],
+    ],
+  },
+  {
+    id: "osm-355408694",
+    osmId: 355408694,
+    name: "Lodha Aristo",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Eastern Express Highway, Majiwada, Thane (W) 400601",
+    type: "society",
+    levels: 18,
+    suitability: 83,
+    polygon: [
+      [19.212024, 72.984061],
+      [19.212041, 72.984261],
+      [19.211824, 72.984281],
+      [19.211808, 72.984082],
+    ],
+  },
+  {
+    id: "osm-946542619",
+    osmId: 946542619,
+    name: "Dosti Oak",
+    locality: "Balkum",
+    localityMr: "बाळकुम",
+    address: "Dosti West County, Balkum Pada, Thane (W) 400608",
+    type: "society",
+    levels: 30,
+    suitability: 85,
+    polygon: [
+      [19.227766, 72.993757],
+      [19.227763, 72.993848],
+      [19.227668, 72.993844],
+      [19.22761, 72.993842],
+      [19.227617, 72.993648],
+      [19.227676, 72.993651],
+      [19.227681, 72.993524],
+      [19.227841, 72.993531],
+      [19.227833, 72.99376],
+    ],
+  },
+  {
+    id: "osm-352793038",
+    osmId: 352793038,
+    name: "Swati (Tarangan II CHS)",
+    locality: "Samata Nagar",
+    localityMr: "समता नगर",
+    address: "Pokhran Road 1, Samata Nagar, Thane (W) 400606",
+    type: "society",
+    levels: 7,
+    suitability: 82,
+    polygon: [
+      [19.203765, 72.963966],
+      [19.203976, 72.963902],
+      [19.203997, 72.963979],
+      [19.204024, 72.964078],
+      [19.203812, 72.964142],
+    ],
+  },
+  {
+    id: "osm-352793082",
+    osmId: 352793082,
+    name: "Paridhi CHS",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Majiwada Village Road, Thane (W) 400601",
+    type: "society",
+    levels: 10,
+    suitability: 81,
+    polygon: [
+      [19.204279, 72.976149],
+      [19.204249, 72.976315],
+      [19.204021, 72.976269],
+      [19.204051, 72.976103],
+    ],
+  },
+  {
+    id: "osm-352808036",
+    osmId: 352808036,
+    name: "Shiv Anand CHS",
+    locality: "Manpada",
+    localityMr: "मानपाडा",
+    address: "Manpada, Ghodbunder Road, Thane (W) 400607",
+    type: "society",
+    levels: 7,
+    suitability: 81,
+    polygon: [
+      [19.22503, 72.972878],
+      [19.225007, 72.97304],
+      [19.224763, 72.973],
+      [19.224787, 72.972838],
+    ],
+  },
+  {
+    id: "osm-352923450",
+    osmId: 352923450,
+    name: "Nirlac Solitaire Residency",
+    locality: "Manpada",
+    localityMr: "मानपाडा",
+    address: "Manpada Flyover, Ghodbunder Road, Thane (W) 400610",
+    type: "society",
+    levels: 13,
+    suitability: 86,
+    polygon: [
+      [19.233322, 72.976022],
+      [19.233193, 72.975919],
+      [19.233328, 72.975729],
+      [19.233417, 72.975801],
+      [19.233678, 72.975771],
+      [19.233694, 72.975749],
+      [19.233733, 72.975694],
+      [19.233905, 72.975833],
+      [19.233812, 72.975963],
+      [19.233725, 72.975894],
+      [19.233691, 72.975898],
+      [19.233413, 72.975929],
+      [19.233387, 72.975932],
+    ],
+  },
+  {
+    id: "osm-352929567",
+    osmId: 352929567,
+    name: "Satya Apartments",
+    locality: "Naupada",
+    localityMr: "नौपाडा",
+    address: "Gavand Path, Naupada, Thane (W) 400602",
+    type: "society",
+    levels: 5,
+    suitability: 79,
+    polygon: [
+      [19.187543, 72.964964],
+      [19.187485, 72.965094],
+      [19.187303, 72.965004],
+      [19.187361, 72.964873],
+    ],
+  },
+  {
+    id: "osm-1567066322",
+    osmId: 1567066322,
+    name: "Shivai-Upvan Housing Society",
+    locality: "Upvan",
+    localityMr: "उपवन",
+    address: "Pokhran Road 1, Upvan, Thane (W) 400606",
+    type: "society",
+    levels: 7,
+    suitability: 87,
+    polygon: [
+      [19.21674, 72.956513],
+      [19.216537, 72.957029],
+      [19.216952, 72.957197],
+      [19.217031, 72.956973],
+      [19.217135, 72.956677],
+      [19.217011, 72.956632],
+    ],
+  },
+  {
+    id: "osm-920997406",
+    osmId: 920997406,
+    name: "Dosti Vasanta-A",
+    locality: "Vartak Nagar",
+    localityMr: "वर्तक नगर",
+    address: "Dosti Vihar Road, Vartak Nagar, Thane (W) 400606",
+    type: "society",
+    levels: 20,
+    suitability: 84,
+    polygon: [
+      [19.205978, 72.960234],
+      [19.205761, 72.960272],
+      [19.205755, 72.960232],
+      [19.20563, 72.960255],
+      [19.205617, 72.960166],
+      [19.205752, 72.960144],
+      [19.205741, 72.960075],
+      [19.205949, 72.960039],
+      [19.205958, 72.960097],
+      [19.206066, 72.960078],
+      [19.206082, 72.96018],
+      [19.205973, 72.960199],
+    ],
+  },
+  {
+    id: "osm-681367977",
+    osmId: 681367977,
+    name: "Ramraj Cottage",
+    locality: "Kopri",
+    localityMr: "कोपरी",
+    address: "Kopri Colony, Thane (E) 400603",
+    type: "residential",
+    levels: 2,
+    suitability: 79,
+    polygon: [
+      [19.182807, 72.97369],
+      [19.18281, 72.973817],
+      [19.182702, 72.973824],
+      [19.182704, 72.973697],
+    ],
+  },
+  {
+    id: "osm-685840628",
+    osmId: 685840628,
+    name: "Yashoda Bungalow",
+    locality: "Charai",
+    localityMr: "चराई",
+    address: "Charai, Uthalsar, Thane (W) 400601",
+    type: "residential",
+    levels: 2,
+    suitability: 78,
+    polygon: [
+      [19.196072, 72.975515],
+      [19.196061, 72.97561],
+      [19.195976, 72.975599],
+      [19.195987, 72.975504],
+    ],
+  },
+  {
+    id: "osm-355417854",
+    osmId: 355417854,
+    name: "Okel-Den Bungalow",
+    locality: "Majiwada",
+    localityMr: "माजिवडा",
+    address: "Majiwada Gaon, Thane (W) 400601",
+    type: "residential",
+    levels: 2,
+    suitability: 81,
+    polygon: [
+      [19.204304, 72.975942],
+      [19.204279, 72.97606],
+      [19.204108, 72.97602],
+      [19.204132, 72.975902],
+    ],
+  },
+  {
+    id: "osm-979872859",
+    osmId: 979872859,
+    name: "Nataraj Sadan",
+    locality: "Wagle Estate",
+    localityMr: "वागळे इस्टेट",
+    address: "Indira Nagar, Wagle Estate, Thane (W) 400604",
+    type: "residential",
+    levels: 2,
+    suitability: 77,
+    polygon: [
+      [19.189997, 72.948464],
+      [19.189971, 72.948543],
+      [19.18994, 72.948528],
+      [19.189944, 72.948514],
+      [19.189773, 72.948513],
+      [19.189777, 72.948456],
+      [19.189855, 72.948458],
+      [19.189895, 72.948467],
+      [19.189901, 72.948448],
+      [19.189953, 72.948454],
+    ],
+  },
+  {
+    id: "osm-994875159",
+    osmId: 994875159,
+    name: "Savitri Niwas",
+    locality: "Manpada",
+    localityMr: "मानपाडा",
+    address: "Azad Nagar, Manpada, Thane (W) 400607",
+    type: "residential",
+    levels: 2,
+    suitability: 78,
+    polygon: [
+      [19.23556, 72.972099],
+      [19.235616, 72.97218],
+      [19.235491, 72.972277],
+      [19.235435, 72.972196],
+    ],
+  },
+  {
+    id: "osm-979872895",
+    osmId: 979872895,
+    name: "Gadkari Niwas",
+    locality: "Wagle Estate",
+    localityMr: "वागळे इस्टेट",
+    address: "Indira Nagar, Wagle Estate, Thane (W) 400604",
+    type: "residential",
+    levels: 1,
+    suitability: 76,
+    polygon: [
+      [19.190036, 72.948604],
+      [19.18998, 72.948747],
+      [19.189925, 72.948723],
+      [19.18998, 72.94858],
+    ],
+  },
+  {
+    id: "osm-1352852831",
+    osmId: 1352852831,
+    name: "Shelke Chawl",
+    locality: "Vartak Nagar",
+    localityMr: "वर्तक नगर",
+    address: "Lokmanya Nagar, Vartak Nagar, Thane (W) 400606",
+    type: "residential",
+    levels: 1,
+    suitability: 83,
+    polygon: [
+      [19.215932, 72.956755],
+      [19.215743, 72.957174],
+      [19.215625, 72.957135],
+      [19.215637, 72.957084],
+      [19.215593, 72.957061],
+      [19.21545, 72.957003],
+      [19.215595, 72.956778],
+      [19.215715, 72.956658],
+    ],
+  },
 ];
 
 export const BUILDINGS: Building[] = RAW_OSM_BUILDINGS.map((seed) => {
@@ -756,6 +1287,248 @@ export function maxPhysicalPanelsForBuilding(
 }
 
 export type Result = ReturnType<typeof calc>;
+
+export interface BillScenario {
+  currentMonthlyBill: number;
+  newMonthlyBill: number;
+  monthlySavings: number;
+  annualSavings: number;
+  annualBillBefore: number;
+  annualBillAfter: number;
+  estimatedMonthlyKwh: number;
+  billCoverPct: number;
+  recommendedPanels: number;
+  maxPanels: number;
+  systemKw: number;
+  recommendedInverterKw: number;
+  yearlyKwh: number;
+  grossCost: number;
+  subsidy: number;
+  netCost: number;
+  paybackYears: number;
+  net25YearSavings: number;
+  tariff: number;
+  estimatedSanctionedLoadKw: number;
+  exceedsSanctionedLoad: boolean;
+  roofCapped: boolean;
+  dcrRequired: boolean;
+}
+
+export function estimateBillScenario(
+  b: Building,
+  currentMonthlyBillInr: number,
+  inp: Inputs,
+  cfg: SolarConfig,
+  calibration?: SiteSolarCalibration,
+): BillScenario {
+  const safeBill = Math.max(
+    0,
+    Math.round(Number.isFinite(currentMonthlyBillInr) ? currentMonthlyBillInr : 0),
+  );
+  const sim = calc(b, { ...inp, bill: safeBill, panels: null }, cfg, calibration);
+  const annualSavings = Math.round(sim.annualSavings);
+  const monthlySavings = Math.round(sim.annualSavings / 12);
+  const newMonthlyBill = Math.max(0, safeBill - monthlySavings);
+  const annualBillBefore = safeBill * 12;
+  const annualBillAfter = Math.max(0, annualBillBefore - annualSavings);
+  const estimatedMonthlyKwh = sim.tariff > 0 ? Math.round(safeBill / sim.tariff) : 0;
+  const billCoverPct = Math.min(100, Math.round(sim.billCover * 100));
+  const roofCapped = sim.panels >= sim.maxPanels && billCoverPct < 88 && sim.maxPanels > 0;
+
+  return {
+    currentMonthlyBill: safeBill,
+    newMonthlyBill,
+    monthlySavings,
+    annualSavings,
+    annualBillBefore,
+    annualBillAfter,
+    estimatedMonthlyKwh,
+    billCoverPct,
+    recommendedPanels: sim.recommendedPanels,
+    maxPanels: sim.maxPanels,
+    systemKw: +sim.systemKw.toFixed(1),
+    recommendedInverterKw: sim.recommendedInverterKw,
+    yearlyKwh: Math.round(sim.yearlyKwh),
+    grossCost: Math.round(sim.grossCost),
+    subsidy: Math.round(sim.subsidy),
+    netCost: Math.round(sim.netCost),
+    paybackYears: +sim.payback.toFixed(1),
+    net25YearSavings: Math.round(sim.cumulative[25] ?? 0),
+    tariff: sim.tariff,
+    estimatedSanctionedLoadKw: sim.estimatedSanctionedLoadKw,
+    exceedsSanctionedLoad: sim.exceedsSanctionedLoad,
+    roofCapped,
+    dcrRequired: sim.dcrRequired,
+  };
+}
+
+export type SolarSourceStatus = "measured" | "modelled" | "unavailable";
+
+export interface SolarProviderEntry {
+  id: "pvgis" | "isro_vedas" | "terrain_3d" | "google_solar" | "openstreetmap" | "msedcl";
+  name: string;
+  status: SolarSourceStatus;
+  summary: string;
+  detail: string;
+  metrics?: Record<string, string | number>;
+}
+
+export interface DsmElevationGrid {
+  rows: number;
+  cols: number;
+  cellSizeM: number;
+  minM: number;
+  maxM: number;
+  centerRow: number;
+  centerCol: number;
+  values: number[];
+}
+
+export interface SolarSourcesReport {
+  buildingId: string;
+  lat: number;
+  lng: number;
+  fetchedAt: string;
+  confidence: "High" | "Medium" | "Low";
+  calibration: SiteSolarCalibration | null;
+  pvgisYearlyKwhPerKwp: number | null;
+  pvgisInPlaneIrradiation: number | null;
+  pvgisLossPct: number | null;
+  terrainElevationM: number | null;
+  dsmSurfaceM: number | null;
+  dsmGroundM: number | null;
+  dsmReliefM: number | null;
+  dsmGrid: DsmElevationGrid | null;
+  horizonShadePct: number | null;
+  tallestNeighborLevels: number | null;
+  neighborShadePct: number | null;
+  providers: SolarProviderEntry[];
+}
+
+export type SolarPotentialTier = "excellent" | "good" | "moderate" | "low" | "unanalysed";
+export type AssessmentStatus = "not_analysed" | "estimated" | "verified";
+
+export const MAPDWELL_COLORS: Record<
+  SolarPotentialTier,
+  { fill: string; stroke: string; textClass: string }
+> = {
+  excellent: { fill: "#22c55e", stroke: "#4ade80", textClass: "text-emerald-400" },
+  good: { fill: "#eab308", stroke: "#facc15", textClass: "text-yellow-400" },
+  moderate: { fill: "#f97316", stroke: "#fb923c", textClass: "text-orange-400" },
+  low: { fill: "#ef4444", stroke: "#f87171", textClass: "text-red-400" },
+  unanalysed: { fill: "#64748b", stroke: "#94a3b8", textClass: "text-slate-400" },
+};
+
+/** Deterministic solar potential tier & verification status (never randomized). */
+export function assessSolarTier(
+  b: Pick<Building, "suitability">,
+  res: Pick<Result, "notSuitable" | "maxPanels" | "isCalibrated">,
+  isAnalyzed: boolean,
+): { tier: SolarPotentialTier; status: AssessmentStatus } {
+  if (!isAnalyzed) {
+    return { tier: "unanalysed", status: "not_analysed" };
+  }
+  const status: AssessmentStatus = res.isCalibrated ? "verified" : "estimated";
+  if (res.notSuitable || res.maxPanels < 2 || b.suitability < 55) {
+    return { tier: "low", status };
+  }
+  if (b.suitability >= 84 && res.maxPanels >= 8) {
+    return { tier: "excellent", status };
+  }
+  if (b.suitability >= 78 && res.maxPanels >= 4) {
+    return { tier: "good", status };
+  }
+  return { tier: "moderate", status };
+}
+
+export interface GeoJsonBuildingFeature {
+  type: "Feature";
+  id: string;
+  geometry: {
+    type: "Polygon";
+    coordinates: [number, number][][];
+  };
+  properties: {
+    id: string;
+    osmId: number | null;
+    name: string;
+    locality: string;
+    type: BuildingType;
+    tier: SolarPotentialTier;
+    status: AssessmentStatus;
+    fillColor: string;
+    strokeColor: string;
+    footprintM2: number;
+    usableAreaM2: number;
+    maxPanels: number;
+    recommendedKw: number;
+    yearlyKwh: number;
+    annualSavingsInr: number;
+    netCostInr: number;
+    co2KgYr: number;
+    confidence: "High" | "Medium" | "Low";
+  };
+}
+
+export interface GeoJsonFeatureCollection {
+  type: "FeatureCollection";
+  features: GeoJsonBuildingFeature[];
+}
+
+/** Converts Thane OpenStreetMap buildings + deterministic solar calculations to RFC 7946 GeoJSON. */
+export function buildingsToGeoJson(
+  buildings: Building[],
+  analyzed: Set<string>,
+  inputsFor: (b: Building) => Inputs,
+  cfg: SolarConfig,
+  calibrations?: Record<string, SiteSolarCalibration | undefined>,
+): GeoJsonFeatureCollection {
+  const features: GeoJsonBuildingFeature[] = [];
+  for (const b of buildings) {
+    const ringLatLng = footprintPolygon(b);
+    if (ringLatLng.length < 3) continue;
+    const coordsLngLat: [number, number][] = ringLatLng.map(([lat, lng]) => [lng, lat]);
+    const first = coordsLngLat[0]!;
+    const last = coordsLngLat[coordsLngLat.length - 1]!;
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+      coordsLngLat.push([first[0], first[1]]);
+    }
+
+    const res = calc(b, inputsFor(b), cfg, calibrations?.[b.id]);
+    const { tier, status } = assessSolarTier(b, res, analyzed.has(b.id));
+    const palette = MAPDWELL_COLORS[tier];
+
+    features.push({
+      type: "Feature",
+      id: b.id,
+      geometry: {
+        type: "Polygon",
+        coordinates: [coordsLngLat],
+      },
+      properties: {
+        id: b.id,
+        osmId: b.osmId ?? null,
+        name: b.name,
+        locality: b.locality,
+        type: b.type,
+        tier,
+        status,
+        fillColor: palette.fill,
+        strokeColor: palette.stroke,
+        footprintM2: Math.round(res.totalRoofArea),
+        usableAreaM2: Math.round(res.usableArea),
+        maxPanels: res.maxPanels,
+        recommendedKw: +res.systemKw.toFixed(2),
+        yearlyKwh: Math.round(res.yearlyKwh),
+        annualSavingsInr: Math.round(res.annualSavings),
+        netCostInr: Math.round(res.netCost),
+        co2KgYr: Math.round(res.co2),
+        confidence: res.confidence,
+      },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
 
 export function panelLayoutFor(panelCount: number): {
   columns: number;

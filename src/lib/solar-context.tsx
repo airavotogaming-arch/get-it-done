@@ -19,6 +19,7 @@ import {
   type BuildingType,
   type Inputs,
   type SolarConfig,
+  type SolarSourcesReport,
 } from "./solar";
 
 const STORAGE_KEY = "sunroof-thane-state-v4";
@@ -60,6 +61,8 @@ interface SolarContextValue {
   avgKwh: number;
   researchMap: Record<string, SolarResearchResult>;
   saveResearch: (id: string, result: SolarResearchResult) => void;
+  sourcesMap: Record<string, SolarSourcesReport>;
+  saveSourcesReport: (id: string, report: SolarSourcesReport) => void;
   sizingMap: Record<string, SolarSizingResult>;
   saveSizing: (id: string, result: SolarSizingResult) => void;
   downloadPdf: (buildingIds?: string[]) => Promise<void>;
@@ -75,10 +78,19 @@ export function SolarProvider({ children }: { children: ReactNode }) {
   const [types, setTypes] = useState<Set<BuildingType>>(() => new Set(TYPES));
   const [selectedId, setSelectedId] = useState<string | null>(BUILDINGS[0]?.id ?? null);
   const [analyzed, setAnalyzed] = useState<Set<string>>(
-    () => new Set([BUILDINGS[0]?.id ?? "", BUILDINGS[1]?.id ?? ""].filter(Boolean)),
+    () =>
+      new Set(
+        [
+          BUILDINGS[0]?.id ?? "", // Viviana Mall -> Green (Excellent)
+          BUILDINGS[1]?.id ?? "", // Korum Mall -> Green (Excellent)
+          BUILDINGS[8]?.id ?? "", // Tarangan Towers -> Yellow (Good)
+          BUILDINGS[10]?.id ?? "", // Vidarbh Sah Niwas Chawl -> Orange (Moderate)
+        ].filter(Boolean),
+      ),
   );
   const [inputs, setInputs] = useState<Record<string, Inputs>>({});
   const [researchMap, setResearchMap] = useState<Record<string, SolarResearchResult>>({});
+  const [sourcesMap, setSourcesMap] = useState<Record<string, SolarSourcesReport>>({});
   const [sizingMap, setSizingMap] = useState<Record<string, SolarSizingResult>>({});
   const [hydrated, setHydrated] = useState(false);
 
@@ -224,6 +236,26 @@ export function SolarProvider({ children }: { children: ReactNode }) {
   const resetAllInputs = useCallback(() => setInputs({}), []);
   const saveResearch = useCallback((id: string, result: SolarResearchResult) => {
     setResearchMap((prev) => ({ ...prev, [id]: result }));
+  }, []);
+  const saveSourcesReport = useCallback((id: string, report: SolarSourcesReport) => {
+    setSourcesMap((prev) => ({ ...prev, [id]: report }));
+    if (report.calibration) {
+      const cal = report.calibration;
+      setResearchMap((prev) => ({
+        ...prev,
+        [id]: {
+          calibration: cal,
+          peakMonthIdx: prev[id]?.peakMonthIdx ?? 3,
+          lowMonthIdx: prev[id]?.lowMonthIdx ?? 6,
+          avgDailyKwhM2: +(cal.annualGhiKwhM2 / 365).toFixed(2),
+          osmAddress: prev[id]?.osmAddress ?? null,
+          landmarkTitle: prev[id]?.landmarkTitle ?? null,
+          landmarkExtract: prev[id]?.landmarkExtract ?? null,
+          aiSummary: prev[id]?.aiSummary ?? "",
+          sources: report.providers.filter((p) => p.status !== "unavailable").map((p) => p.name),
+        },
+      }));
+    }
   }, []);
   const saveSizing = useCallback((id: string, result: SolarSizingResult) => {
     setSizingMap((prev) => ({ ...prev, [id]: result }));
@@ -540,6 +572,8 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     avgKwh,
     researchMap,
     saveResearch,
+    sourcesMap,
+    saveSourcesReport,
     sizingMap,
     saveSizing,
     downloadPdf,

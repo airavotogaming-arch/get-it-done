@@ -143,6 +143,28 @@
   }
 }
 
+@utility sr-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 245, 106, 0.48) rgba(255, 255, 255, 0.06);
+  scrollbar-gutter: stable;
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+  &::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 999px;
+    margin-block: 8px;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: rgba(212, 245, 106, 0.42);
+    border-radius: 999px;
+    border: 1px solid rgba(11, 11, 11, 0.45);
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgba(212, 245, 106, 0.72);
+  }
+}
+
 :root {
   --bg: #0b0b0b;
   --panel: #141414;

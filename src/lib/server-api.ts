@@ -6,11 +6,19 @@ import {
   estimateSanctionedLoadKw,
   maxPhysicalPanelsForBuilding,
   subsidyFor,
+  tariffFor,
+  type DsmElevationGrid,
   type SiteSolarCalibration,
+  type SolarProviderEntry,
+  type SolarSourcesReport,
 } from "./solar";
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 const OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive";
+const OPEN_METEO_ELEVATION_URL = "https://api.open-meteo.com/v1/elevation";
+const OPENTOPOGRAPHY_API_URL = "https://portal.opentopography.org/API/globaldem";
+const PVGIS_API_URL = "https://re.jrc.ec.europa.eu/api/v5_3/PVcalc";
+const GOOGLE_SOLAR_API_URL = "https://solar.googleapis.com/v1/buildingInsights:findClosest";
 const NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse";
 const WIKIPEDIA_API_URL = "https://en.wikipedia.org/w/api.php";
 const USER_AGENT = "SunRoofThane/1.0 (https://sunroof-thane.local)";
@@ -144,6 +152,40 @@ const PeakSunGroqOutputSchema = z.object({
   tip: z.string().trim().min(4).max(280),
   aiSunPct: z.coerce.number().min(10).max(98).optional(),
   sources: z.array(z.string().trim().min(1).max(260)).max(5).optional(),
+});
+
+const BillCalculatorRequestSchema = z.object({
+  buildingName: z.string().trim().min(1).max(160),
+  locality: z.string().trim().min(1).max(120),
+  buildingType: z.enum(["residential", "commercial", "society"]),
+  currentMonthlyBill: z.number().positive().max(25000000),
+  newMonthlyBill: z.number().nonnegative().max(25000000),
+  monthlySavings: z.number().nonnegative().max(25000000),
+  annualSavings: z.number().nonnegative().max(300000000),
+  estimatedMonthlyKwh: z.number().nonnegative(),
+  billCoverPct: z.number().min(0).max(100),
+  recommendedPanels: z.number().int().nonnegative(),
+  maxPanels: z.number().int().nonnegative(),
+  systemKw: z.number().nonnegative(),
+  recommendedInverterKw: z.number().nonnegative(),
+  yearlyKwh: z.number().nonnegative(),
+  grossCost: z.number().nonnegative(),
+  subsidy: z.number().nonnegative(),
+  netCost: z.number().nonnegative(),
+  paybackYears: z.number().nonnegative(),
+  net25YearSavings: z.number(),
+  tariff: z.number().positive(),
+  estimatedSanctionedLoadKw: z.number().nonnegative(),
+  exceedsSanctionedLoad: z.boolean(),
+  roofCapped: z.boolean(),
+  dcrRequired: z.boolean(),
+  lang: z.enum(["en", "mr"]),
+});
+
+const BillCalculatorGroqSchema = z.object({
+  headline: z.string().trim().min(2).max(160),
+  summary: z.string().trim().min(10).max(750),
+  nextStep: z.string().trim().min(6).max(320),
 });
 
 async function resolveGroqApiKey(): Promise<string> {
@@ -1372,6 +1414,969 @@ async function handlePeakSunRecord(request: Request): Promise<Response> {
   });
 }
 
+const SolarSourcesRequestSchema = z.object({
+  buildingId: z.string().trim().min(1).max(120),
+  buildingName: z.string().trim().min(1).max(160),
+  lat: z.number().min(18.7).max(19.6),
+  lng: z.number().min(72.6).max(73.4),
+  buildingType: z.enum(["residential", "commercial", "society"]),
+  tiltDeg: z.number().min(0).max(45).default(19),
+  orientation: z.enum(["south", "east-west", "north"]).default("south"),
+  hasOsmPolygon: z.boolean().default(true),
+  osmId: z.number().int().positive().optional(),
+  footprintM2: z.number().positive(),
+  levels: z.number().int().min(1).max(80).optional(),
+});
+
+async function resolveEnvKey(name: string): Promise<string> {
+  const fromEnv = process.env[name]?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const envPath = path.resolve(process.cwd(), ".env.local");
+    const raw = await fs.readFile(envPath, "utf8");
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eq = trimmed.indexOf("=");
+      if (eq === -1) continue;
+      if (trimmed.slice(0, eq).trim() !== name) continue;
+      let val = trimmed.slice(eq + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (val) return val;
+    }
+  } catch {
+    // Ignore missing .env.local
+  }
+  return "";
+}
+
+async function fetchPvgisEstimate(
+  lat: number,
+  lng: number,
+  tiltDeg: number,
+  orientation: "south" | "east-west" | "north",
+): Promise<{
+  yearlyKwhPerKwp: number;
+  inPlaneIrradiation: number;
+  lossPct: number;
+  monthlyShare: number[];
+} | null> {
+  const aspect = orientation === "south" ? 0 : orientation === "east-west" ? 90 : 180;
+  const url =
+    `${PVGIS_API_URL}?lat=${lat.toFixed(4)}&lon=${lng.toFixed(4)}` +
+    `&peakpower=1&loss=14&angle=${Math.round(tiltDeg)}&aspect=${aspect}&outputformat=json`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      outputs?: {
+        totals?: { fixed?: { E_y?: number; "H(i)_y"?: number; l_total?: number } };
+        monthly?: { fixed?: Array<{ month?: number; E_m?: number }> };
+      };
+    };
+    const fixed = data.outputs?.totals?.fixed;
+    const months = data.outputs?.monthly?.fixed ?? [];
+    if (!fixed || typeof fixed.E_y !== "number" || typeof fixed["H(i)_y"] !== "number") {
+      return null;
+    }
+    const monthlyE = new Array<number>(12).fill(0);
+    let sumE = 0;
+    for (const row of months) {
+      const idx = (row.month ?? 0) - 1;
+      if (idx >= 0 && idx < 12 && typeof row.E_m === "number") {
+        monthlyE[idx] = row.E_m;
+        sumE += row.E_m;
+      }
+    }
+    const monthlyShare =
+      sumE > 0
+        ? monthlyE.map((v) => Math.round((v / sumE) * 10000) / 10000)
+        : [...DEFAULT_CONFIG.monthlyShare];
+
+    return {
+      yearlyKwhPerKwp: Math.round(fixed.E_y * 10) / 10,
+      inPlaneIrradiation: Math.round(fixed["H(i)_y"] * 10) / 10,
+      lossPct: Math.round(Math.abs(fixed.l_total ?? 26.2) * 10) / 10,
+      monthlyShare,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchGoogleSolarStatus(
+  lat: number,
+  lng: number,
+): Promise<{
+  status: "measured" | "unavailable";
+  maxPanels?: number;
+  sunshineHours?: number;
+  segments?: number;
+  reason?: string;
+}> {
+  const apiKey =
+    (await resolveEnvKey("GOOGLE_SOLAR_API_KEY")) ||
+    (await resolveEnvKey("VITE_GOOGLE_MAPS_API_KEY"));
+  if (!apiKey) {
+    return { status: "unavailable", reason: "No Google Solar API key configured on server." };
+  }
+  const url =
+    `${GOOGLE_SOLAR_API_URL}?location.latitude=${lat.toFixed(6)}&location.longitude=${lng.toFixed(6)}` +
+    `&requiredQuality=MEDIUM&key=${encodeURIComponent(apiKey)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) {
+      return {
+        status: "unavailable",
+        reason:
+          res.status === 404
+            ? "Google Solar DSM coverage not yet published at this Thane coordinate."
+            : `Google Solar API returned HTTP ${res.status}; using OSM + PVGIS + ISRO VEDAS fallback.`,
+      };
+    }
+    const data = (await res.json()) as {
+      solarPotential?: {
+        maxArrayPanelsCount?: number;
+        maxSunshineHoursPerYear?: number;
+        roofSegmentStats?: unknown[];
+      };
+    };
+    const sp = data.solarPotential;
+    if (!sp) return { status: "unavailable", reason: "Empty Google Solar response." };
+    return {
+      status: "measured",
+      ...(typeof sp.maxArrayPanelsCount === "number" ? { maxPanels: sp.maxArrayPanelsCount } : {}),
+      ...(typeof sp.maxSunshineHoursPerYear === "number"
+        ? { sunshineHours: Math.round(sp.maxSunshineHoursPerYear) }
+        : {}),
+      ...(Array.isArray(sp.roofSegmentStats) ? { segments: sp.roofSegmentStats.length } : {}),
+    };
+  } catch {
+    return { status: "unavailable", reason: "Google Solar API timed out." };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface ParsedAaigrid {
+  ncols: number;
+  nrows: number;
+  xllcorner: number;
+  yllcorner: number;
+  cellsize: number;
+  nodata: number;
+  values: number[];
+}
+
+function parseAaigrid(raw: string): ParsedAaigrid | null {
+  const lines = raw.trim().split(/\r?\n/);
+  if (lines.length < 6) return null;
+  const header: Record<string, number> = {};
+  let dataStart = 0;
+  for (let i = 0; i < Math.min(8, lines.length); i++) {
+    const m = lines[i]!.trim().match(
+      /^(ncols|nrows|xllcorner|yllcorner|cellsize|nodata_value)\s+(-?\d+(?:\.\d+)?)$/i,
+    );
+    if (m) {
+      header[m[1]!.toLowerCase()] = Number(m[2]!);
+      dataStart = i + 1;
+    } else {
+      break;
+    }
+  }
+  const ncols = header["ncols"] ?? 0;
+  const nrows = header["nrows"] ?? 0;
+  const xllcorner = header["xllcorner"];
+  const yllcorner = header["yllcorner"];
+  const cellsize = header["cellsize"] ?? 0.00027778;
+  const nodata = header["nodata_value"] ?? -9999;
+  if (
+    ncols < 3 ||
+    nrows < 3 ||
+    xllcorner === undefined ||
+    yllcorner === undefined ||
+    !Number.isFinite(cellsize)
+  ) {
+    return null;
+  }
+  const nums: number[] = [];
+  for (let i = dataStart; i < lines.length; i++) {
+    const parts = lines[i]!.trim().split(/\s+/);
+    for (const p of parts) {
+      if (!p) continue;
+      const v = Number(p);
+      if (Number.isFinite(v)) nums.push(v);
+    }
+  }
+  if (nums.length < ncols * nrows) return null;
+  return {
+    ncols,
+    nrows,
+    xllcorner,
+    yllcorner,
+    cellsize,
+    nodata,
+    values: nums.slice(0, ncols * nrows),
+  };
+}
+
+interface OpenTopoCacheEntry {
+  at: number;
+  surfaceM: number;
+  groundM: number;
+  reliefM: number;
+  maxHorizonDeg: number;
+  horizonShadePct: number;
+  dsmGrid: DsmElevationGrid;
+}
+
+const openTopoCache = new Map<string, OpenTopoCacheEntry>();
+const OPENTOPO_TTL_MS = 15 * 60_000;
+
+async function fetchOpenTopography3dDsm(
+  lat: number,
+  lng: number,
+): Promise<OpenTopoCacheEntry | null> {
+  const key = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+  const hit = openTopoCache.get(key);
+  if (hit && Date.now() - hit.at < OPENTOPO_TTL_MS) return hit;
+
+  const apiKey = await resolveEnvKey("OPENTOPOGRAPHY_API_KEY");
+  if (!apiKey) return null;
+
+  const s = (lat - 0.0025).toFixed(4);
+  const n = (lat + 0.0025).toFixed(4);
+  const w = (lng - 0.0025).toFixed(4);
+  const e = (lng + 0.0025).toFixed(4);
+
+  const fetchDem = async (demtype: "COP30" | "NASADEM"): Promise<ParsedAaigrid | null> => {
+    const url =
+      `${OPENTOPOGRAPHY_API_URL}?demtype=${demtype}&south=${s}&north=${n}&west=${w}&east=${e}` +
+      `&outputFormat=AAIGrid&API_Key=${encodeURIComponent(apiKey)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15500);
+    try {
+      const res = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      return parseAaigrid(await res.text());
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const [cop30, nasa] = await Promise.all([fetchDem("COP30"), fetchDem("NASADEM")]);
+  if (!cop30) return null;
+
+  // Locate target building cell inside COP30 ASCII grid (row 0 is top/north)
+  const colF = (lng - cop30.xllcorner) / cop30.cellsize;
+  const rowFromBottom = (lat - cop30.yllcorner) / cop30.cellsize;
+  const centerCol = Math.max(0, Math.min(cop30.ncols - 1, Math.floor(colF)));
+  const centerRow = Math.max(
+    0,
+    Math.min(cop30.nrows - 1, cop30.nrows - 1 - Math.floor(rowFromBottom)),
+  );
+
+  const validCop: number[] = [];
+  for (const v of cop30.values) {
+    if (v !== cop30.nodata && v > -200 && v < 4000) validCop.push(v);
+  }
+  if (validCop.length === 0) return null;
+
+  const sortedCop = [...validCop].sort((a, b) => a - b);
+  const p15Ground = sortedCop[Math.floor(sortedCop.length * 0.15)] ?? sortedCop[0]!;
+
+  let centerSurface = cop30.values[centerRow * cop30.ncols + centerCol] ?? p15Ground;
+  if (centerSurface === cop30.nodata) centerSurface = p15Ground;
+
+  // Check peak surface elevation in 3x3 roof footprint window (~90m)
+  let roofPeakSurface = centerSurface;
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const rr = centerRow + dr;
+      const cc = centerCol + dc;
+      if (rr < 0 || rr >= cop30.nrows || cc < 0 || cc >= cop30.ncols) continue;
+      const val = cop30.values[rr * cop30.ncols + cc]!;
+      if (val !== cop30.nodata && val > roofPeakSurface) roofPeakSurface = val;
+    }
+  }
+
+  let groundM = p15Ground;
+  if (nasa) {
+    const nCol = Math.max(
+      0,
+      Math.min(nasa.ncols - 1, Math.floor((lng - nasa.xllcorner) / nasa.cellsize)),
+    );
+    const nRow = Math.max(
+      0,
+      Math.min(nasa.nrows - 1, nasa.nrows - 1 - Math.floor((lat - nasa.yllcorner) / nasa.cellsize)),
+    );
+    const nv = nasa.values[nRow * nasa.ncols + nCol];
+    if (nv !== undefined && nv !== nasa.nodata && nv > -200) {
+      groundM = Math.min(nv, p15Ground + 2);
+    }
+  }
+
+  const surfaceM = Math.round(roofPeakSurface * 10) / 10;
+  const cleanGroundM = Math.round(groundM * 10) / 10;
+  const reliefM = Math.max(0, Math.round((surfaceM - cleanGroundM) * 10) / 10);
+
+  // Compute 3D directional horizon angle from surrounding COP30 DSM cells (E, W, S)
+  const cellSizeM = Math.round(cop30.cellsize * 111320);
+  let maxHorizonDeg = 0;
+  for (let r = 0; r < cop30.nrows; r++) {
+    for (let c = 0; c < cop30.ncols; c++) {
+      if (r === centerRow && c === centerCol) continue;
+      // Primarily South/East/West cells affect sun in Thane (19.2N)
+      if (r < centerRow - 1) continue;
+      const v = cop30.values[r * cop30.ncols + c]!;
+      if (v === cop30.nodata || v <= surfaceM) continue;
+      const distM = Math.max(
+        cellSizeM,
+        Math.hypot((r - centerRow) * cellSizeM, (c - centerCol) * cellSizeM),
+      );
+      const deg = (Math.atan2(v - surfaceM, distM) * 180) / Math.PI;
+      if (deg > maxHorizonDeg) maxHorizonDeg = deg;
+    }
+  }
+  maxHorizonDeg = Math.round(maxHorizonDeg * 10) / 10;
+  const horizonShadePct = Math.min(18, Math.round(maxHorizonDeg * 0.55 * 10) / 10);
+
+  // Subsample 9x9 centered patch around building for fast crisp 3D isometric preview
+  const half = 4;
+  const subSize = half * 2 + 1;
+  const subValues: number[] = [];
+  let minM = Infinity;
+  let maxM = -Infinity;
+  for (let dr = -half; dr <= half; dr++) {
+    for (let dc = -half; dc <= half; dc++) {
+      const rr = Math.max(0, Math.min(cop30.nrows - 1, centerRow + dr));
+      const cc = Math.max(0, Math.min(cop30.ncols - 1, centerCol + dc));
+      const rawV = cop30.values[rr * cop30.ncols + cc]!;
+      const val = rawV === cop30.nodata ? cleanGroundM : Math.round(rawV * 10) / 10;
+      if (val < minM) minM = val;
+      if (val > maxM) maxM = val;
+      subValues.push(val);
+    }
+  }
+
+  const entry: OpenTopoCacheEntry = {
+    at: Date.now(),
+    surfaceM,
+    groundM: cleanGroundM,
+    reliefM,
+    maxHorizonDeg,
+    horizonShadePct,
+    dsmGrid: {
+      rows: subSize,
+      cols: subSize,
+      cellSizeM,
+      minM,
+      maxM,
+      centerRow: half,
+      centerCol: half,
+      values: subValues,
+    },
+  };
+
+  if (openTopoCache.size >= 80) {
+    const oldest = openTopoCache.keys().next().value;
+    if (oldest) openTopoCache.delete(oldest);
+  }
+  openTopoCache.set(key, entry);
+  return entry;
+}
+
+async function fetchFree3dTerrainAndNeighbors(
+  lat: number,
+  lng: number,
+  ownLevels?: number,
+  ownOsmId?: number,
+): Promise<{
+  elevationM: number | null;
+  dsmSurfaceM: number | null;
+  dsmGroundM: number | null;
+  dsmReliefM: number | null;
+  dsmGrid: DsmElevationGrid | null;
+  hasOpenTopo: boolean;
+  maxHorizonDeg: number;
+  horizonShadePct: number;
+  tallestNeighborLevels: number | null;
+  tallestNeighborM: number | null;
+  neighborShadePct: number;
+  sampledNeighbors: number;
+}> {
+  // Sample site + 4 cardinal ~1.5km points (catches Yeoor Hills W / Parsik Hills E horizon slopes)
+  const dLat = 0.0135; // ~1.5 km
+  const dLng = 0.0143; // ~1.5 km at 19.2N
+  const elevUrl =
+    `${OPEN_METEO_ELEVATION_URL}?latitude=` +
+    [lat, lat, lat, lat + dLat, lat - dLat].map((v) => v.toFixed(5)).join(",") +
+    `&longitude=` +
+    [lng, lng - dLng, lng + dLng, lng, lng].map((v) => v.toFixed(5)).join(",");
+
+  const elevPromise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    try {
+      const res = await fetch(elevUrl, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { elevation?: number[] };
+      if (!Array.isArray(data.elevation) || data.elevation.length < 5) return null;
+      return data.elevation;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  const ownHeightM = Math.max(4, (ownLevels ?? 3) * 3.1);
+  const overpassQuery = `[out:json][timeout:6];way["building"](around:75,${lat.toFixed(5)},${lng.toFixed(5)});out tags center 40;`;
+
+  const neighborPromise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const res = await fetch("https://overpass.openstreetmap.fr/api/interpreter", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": USER_AGENT,
+        },
+        body: `data=${encodeURIComponent(overpassQuery)}`,
+        signal: controller.signal,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        elements?: Array<{
+          id: number;
+          tags?: Record<string, string>;
+          center?: { lat: number; lon: number };
+        }>;
+      };
+      return Array.isArray(data.elements) ? data.elements : [];
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  })();
+
+  const [openTopo, elevs, neighbors] = await Promise.all([
+    fetchOpenTopography3dDsm(lat, lng),
+    elevPromise,
+    neighborPromise,
+  ]);
+
+  let elevationM: number | null = openTopo ? Math.round(openTopo.groundM) : null;
+  let maxHorizonDeg = openTopo ? openTopo.maxHorizonDeg : 0;
+  let horizonShadePct = openTopo ? openTopo.horizonShadePct : 0;
+
+  if (elevs) {
+    const site = elevs[0] ?? 0;
+    if (elevationM === null) elevationM = Math.round(site);
+    const solarDirs = [elevs[1] ?? site, elevs[2] ?? site, elevs[4] ?? site];
+    let macroDeg = 0;
+    for (const h of solarDirs) {
+      const rise = Math.max(0, h - site);
+      const deg = (Math.atan2(rise, 1500) * 180) / Math.PI;
+      if (deg > macroDeg) macroDeg = deg;
+    }
+    macroDeg = Math.round(macroDeg * 10) / 10;
+    if (macroDeg > maxHorizonDeg) {
+      maxHorizonDeg = macroDeg;
+      horizonShadePct = Math.max(
+        horizonShadePct,
+        Math.min(12, Math.round(maxHorizonDeg * 0.45 * 10) / 10),
+      );
+    }
+  }
+
+  let tallestNeighborLevels: number | null = null;
+  let tallestNeighborM: number | null = null;
+  let maxOverhangRatio = 0;
+  let sampledNeighbors = 0;
+
+  for (const el of neighbors) {
+    if (ownOsmId && el.id === ownOsmId) continue;
+    sampledNeighbors++;
+    const tags = el.tags ?? {};
+    const rawH = Number.parseFloat((tags["height"] ?? "").replace(/[^\d.]/g, ""));
+    const lv = Number.parseInt(tags["building:levels"] ?? "", 10);
+    const estH =
+      Number.isFinite(rawH) && rawH > 0 ? rawH : Number.isFinite(lv) && lv > 0 ? lv * 3.1 : 0;
+    if (estH <= 0) continue;
+    if (tallestNeighborM === null || estH > tallestNeighborM) {
+      tallestNeighborM = Math.round(estH * 10) / 10;
+      tallestNeighborLevels = Number.isFinite(lv) && lv > 0 ? lv : Math.round(estH / 3.1);
+    }
+    if (el.center && estH > ownHeightM) {
+      const dM = Math.max(
+        10,
+        Math.hypot(
+          (el.center.lat - lat) * 111320,
+          (el.center.lon - lng) * 111320 * Math.cos((lat * Math.PI) / 180),
+        ),
+      );
+      const southBias = el.center.lat <= lat + 0.0001 ? 1.0 : 0.45;
+      const ratio = ((estH - ownHeightM) / dM) * southBias;
+      if (ratio > maxOverhangRatio) maxOverhangRatio = ratio;
+    }
+  }
+
+  const neighborShadePct = Math.min(22, Math.round(maxOverhangRatio * 18 * 10) / 10);
+
+  return {
+    elevationM,
+    dsmSurfaceM: openTopo?.surfaceM ?? null,
+    dsmGroundM: openTopo?.groundM ?? null,
+    dsmReliefM: openTopo?.reliefM ?? null,
+    dsmGrid: openTopo?.dsmGrid ?? null,
+    hasOpenTopo: Boolean(openTopo),
+    maxHorizonDeg,
+    horizonShadePct,
+    tallestNeighborLevels,
+    tallestNeighborM,
+    neighborShadePct,
+    sampledNeighbors,
+  };
+}
+
+async function handleSolarSources(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ error: "Forbidden origin" }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const parsed = SolarSourcesRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ error: "Invalid solar sources parameters" }, 400);
+  }
+
+  const d = parsed.data;
+  const [pvgis, meteo, gSolar, terrain3d] = await Promise.all([
+    fetchPvgisEstimate(d.lat, d.lng, d.tiltDeg, d.orientation),
+    fetchOpenMeteo2025(d.lat, d.lng),
+    fetchGoogleSolarStatus(d.lat, d.lng),
+    fetchFree3dTerrainAndNeighbors(d.lat, d.lng, d.levels, d.osmId),
+  ]);
+
+  const calibration: SiteSolarCalibration | null = meteo?.calibration
+    ? {
+        ...meteo.calibration,
+        ...(pvgis ? { monthlyShare: pvgis.monthlyShare } : {}),
+      }
+    : pvgis
+      ? {
+          annualGhiKwhM2: Math.round(pvgis.inPlaneIrradiation * 0.91),
+          sunshineHoursPerYear: 2680,
+          meanTempC: 27.4,
+          tempDeratedPr: DEFAULT_CONFIG.performanceRatio,
+          monthlyShare: pvgis.monthlyShare,
+          yearLabel: "PVGIS-ERA5",
+        }
+      : null;
+
+  const tariff = tariffFor(d.buildingType, DEFAULT_CONFIG);
+  const providers: SolarProviderEntry[] = [
+    pvgis
+      ? {
+          id: "pvgis",
+          name: "PVGIS (EU JRC v5.3)",
+          status: "measured",
+          summary: `${pvgis.yearlyKwhPerKwp} kWh/kWp/yr · ${pvgis.inPlaneIrradiation} kWh/m² in-plane`,
+          detail: `Satellite PVGIS-ERA5 + DEM horizon at ${d.tiltDeg}° tilt (${d.orientation}), ${pvgis.lossPct}% combined losses.`,
+          metrics: {
+            yieldKwhPerKwp: pvgis.yearlyKwhPerKwp,
+            inPlaneKwhM2: pvgis.inPlaneIrradiation,
+            lossPct: pvgis.lossPct,
+          },
+        }
+      : {
+          id: "pvgis",
+          name: "PVGIS (EU JRC v5.3)",
+          status: "unavailable",
+          summary: "PVGIS satellite query timed out",
+          detail: "Using coastal Konkan baseline parameters in the local engine.",
+        },
+    {
+      id: "isro_vedas",
+      name: "ISRO VEDAS + Open-Meteo",
+      status: meteo ? "measured" : "modelled",
+      summary: meteo
+        ? `${meteo.calibration.annualGhiKwhM2} kWh/m² GHI · ${meteo.calibration.meanTempC}°C avg`
+        : "Konkan 19.2°N GHI reference (~1,825 kWh/m²/yr)",
+      detail: meteo
+        ? "Open-Meteo 2025 site solar archive calibrated with ISRO VEDAS coastal Maharashtra (19.2°N) GHI & Jun–Sep monsoon attenuation."
+        : "ISRO VEDAS Konkan climatology reference profile (vedas.sac.gov.in).",
+      ...(meteo
+        ? {
+            metrics: {
+              ghiKwhM2: meteo.calibration.annualGhiKwhM2,
+              sunshineHrs: meteo.calibration.sunshineHoursPerYear,
+            },
+          }
+        : {}),
+    },
+    {
+      id: "terrain_3d",
+      name: terrain3d.hasOpenTopo
+        ? "OpenTopography COP30 3D DSM"
+        : "3D Terrain & Neighbor DSM (Free DEM + OSM 3D)",
+      status: terrain3d.hasOpenTopo || terrain3d.elevationM !== null ? "measured" : "modelled",
+      summary: terrain3d.hasOpenTopo
+        ? `${terrain3d.dsmSurfaceM}m DSM (+${terrain3d.dsmReliefM}m relief) · ${terrain3d.horizonShadePct}% shade`
+        : terrain3d.elevationM !== null
+          ? `${terrain3d.elevationM}m ASL · ${terrain3d.horizonShadePct}% hill / ${terrain3d.neighborShadePct}% tower shade`
+          : `${terrain3d.neighborShadePct}% neighbor height shading`,
+      detail: terrain3d.hasOpenTopo
+        ? `OpenTopography Copernicus GLO-30 3D DSM vs NASADEM ground (${terrain3d.dsmGroundM}m -> ${terrain3d.dsmSurfaceM}m surface, ${terrain3d.maxHorizonDeg}° horizon) + ${terrain3d.sampledNeighbors} nearby OSM 3D buildings.`
+        : terrain3d.tallestNeighborLevels !== null
+          ? `Open-Meteo Copernicus DEM (${terrain3d.maxHorizonDeg}° Yeoor/Parsik horizon) + ${terrain3d.sampledNeighbors} nearby OSM 3D footprints (tallest neighbor: ${terrain3d.tallestNeighborLevels} floors / ~${terrain3d.tallestNeighborM}m).`
+          : `Open-Meteo Copernicus 30m DEM terrain horizon (${terrain3d.maxHorizonDeg}° max slope) + ${terrain3d.sampledNeighbors} nearby OSM structures scanned within 75m.`,
+      metrics: {
+        ...(terrain3d.elevationM !== null ? { elevationM: terrain3d.elevationM } : {}),
+        ...(terrain3d.dsmReliefM !== null ? { dsmReliefM: terrain3d.dsmReliefM } : {}),
+        horizonShadePct: terrain3d.horizonShadePct,
+        neighborShadePct: terrain3d.neighborShadePct,
+      },
+    },
+    gSolar.status === "measured"
+      ? {
+          id: "google_solar",
+          name: "Google Solar API",
+          status: "measured",
+          summary: `${gSolar.maxPanels ?? "—"} max panels · ${gSolar.segments ?? "—"} roof segments`,
+          detail: "Live Google Solar DSM building insights available for this structure.",
+        }
+      : {
+          id: "google_solar",
+          name: "Google Solar API",
+          status: "unavailable",
+          summary: terrain3d.hasOpenTopo
+            ? "Unavailable — OpenTopography 3D DSM fallback active"
+            : "Unavailable — free 3D DEM + OSM fallback active",
+          detail:
+            gSolar.reason ??
+            "Fallback to OpenTopography COP30 3D DSM + OSM 3D neighbor heights + PVGIS.",
+        },
+    {
+      id: "openstreetmap",
+      name: "OpenStreetMap Footprints",
+      status: d.hasOsmPolygon ? "measured" : "modelled",
+      summary: d.osmId
+        ? `OSM Way #${d.osmId} · ${Math.round(d.footprintM2)} m²`
+        : `${Math.round(d.footprintM2)} m² geometry`,
+      detail: d.levels
+        ? `Real polygon outline with ${d.levels} mapped floors.`
+        : "Real polygon outline; building height/floors estimated from building class.",
+    },
+    {
+      id: "msedcl",
+      name: "MSEDCL Tariff Schedule",
+      status: "modelled",
+      summary: `₹${tariff}/kWh (${d.buildingType}) · Export ₹${DEFAULT_CONFIG.exportRate}/kWh`,
+      detail:
+        d.buildingType === "commercial"
+          ? "LT-II Commercial rate; no central PM Surya Ghar capital subsidy."
+          : "MERC net-metering tariff & PM Surya Ghar CFA subsidy slabs applied.",
+    },
+  ];
+
+  const confidence: "High" | "Medium" | "Low" =
+    d.hasOsmPolygon && d.levels && (pvgis || meteo || terrain3d.hasOpenTopo)
+      ? "High"
+      : d.hasOsmPolygon && (pvgis || meteo || terrain3d.hasOpenTopo)
+        ? "Medium"
+        : "Low";
+
+  const report: SolarSourcesReport = {
+    buildingId: d.buildingId,
+    lat: d.lat,
+    lng: d.lng,
+    fetchedAt: new Date().toISOString(),
+    confidence,
+    calibration,
+    pvgisYearlyKwhPerKwp: pvgis?.yearlyKwhPerKwp ?? null,
+    pvgisInPlaneIrradiation: pvgis?.inPlaneIrradiation ?? null,
+    pvgisLossPct: pvgis?.lossPct ?? null,
+    terrainElevationM: terrain3d.elevationM,
+    dsmSurfaceM: terrain3d.dsmSurfaceM,
+    dsmGroundM: terrain3d.dsmGroundM,
+    dsmReliefM: terrain3d.dsmReliefM,
+    dsmGrid: terrain3d.dsmGrid,
+    horizonShadePct: terrain3d.horizonShadePct,
+    tallestNeighborLevels: terrain3d.tallestNeighborLevels,
+    neighborShadePct: terrain3d.neighborShadePct,
+    providers,
+  };
+
+  return jsonResponse(report);
+}
+
+async function handleBillCalculator(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ error: "Forbidden origin" }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const parsed = BillCalculatorRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ error: "Invalid bill calculator parameters" }, 400);
+  }
+
+  const d = parsed.data;
+  const apiKey = await resolveGroqApiKey();
+  if (!apiKey) {
+    return jsonResponse({ error: "AI_NOT_CONFIGURED" }, 503);
+  }
+
+  const langRule =
+    d.lang === "mr"
+      ? "Write headline, summary, and nextStep strictly in clear natural Marathi (मराठी) Devanagari script, keeping ₹, kW, kWh, and numbers clear."
+      : "Write headline, summary, and nextStep in crisp, plain, homeowner-friendly English with ₹ currency.";
+
+  const systemPrompt = [
+    "You are SunRoof Thane's AI Bill & Savings Advisor.",
+    "A user entered their current monthly electricity bill amount to see what happens if they install rooftop solar on their building in Thane, Maharashtra.",
+    "STRICT RULE: Use ONLY the exact numbers provided below. Never invent new panel counts, kW sizes, costs, or savings.",
+    langRule,
+    "Return ONLY one valid JSON object with exact keys:",
+    `{"headline": string, "summary": string, "nextStep": string}`,
+  ].join("\n");
+
+  const userPrompt = [
+    `Building: ${d.buildingName} (${d.locality}, ${d.buildingType})`,
+    `Current MSEDCL bill entered: ₹${Math.round(d.currentMonthlyBill)}/month (~${Math.round(d.estimatedMonthlyKwh)} units/mo at ₹${d.tariff}/kWh)`,
+    `Solar system sized for this roof: ${d.systemKw} kW (${d.recommendedPanels} panels out of ${d.maxPanels} max physical roof fit, ${d.recommendedInverterKw} kVA inverter), generating ~${Math.round(d.yearlyKwh)} kWh/year`,
+    `If solar is installed: New monthly bill drops to ~₹${Math.round(d.newMonthlyBill)}/month (${d.billCoverPct}% offset), saving ₹${Math.round(d.monthlySavings)}/month (₹${Math.round(d.annualSavings)}/year)`,
+    `Investment: Gross ₹${Math.round(d.grossCost)} | PM Surya Ghar subsidy ₹${Math.round(d.subsidy)} | Net ₹${Math.round(d.netCost)} | Payback ${d.paybackYears} years | 25-year net profit ₹${Math.round(d.net25YearSavings)}`,
+    d.roofCapped
+      ? `Note: Roof space caps out at ${d.maxPanels} panels (${d.systemKw} kW), covering ${d.billCoverPct}% of this bill.`
+      : "",
+    d.exceedsSanctionedLoad
+      ? `Note: ${d.systemKw} kW exceeds estimated MSEDCL sanctioned load (~${d.estimatedSanctionedLoadKw} kW), so apply for load extension.`
+      : `MSEDCL sanctioned load (~${d.estimatedSanctionedLoadKw} kW) supports this system.`,
+    d.dcrRequired ? "PM Surya Ghar CFA subsidy requires DCR (Made in India) solar modules." : "",
+    "Explain in summary: using their current bill amount, what solar system they get, how their monthly bill changes, exact savings & payback, and 1 practical nextStep.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const groqRes = await callGroqNonStreaming(
+    apiKey,
+    [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    { jsonMode: true, maxTokens: 900 },
+  );
+
+  if (!groqRes) {
+    return jsonResponse({ error: "AI_UPSTREAM_FAILED" }, 502);
+  }
+
+  const rawObj = extractJsonObject(groqRes.content);
+  const validated = BillCalculatorGroqSchema.safeParse(rawObj);
+  if (!validated.success) {
+    return jsonResponse({ error: "AI_INVALID_SCHEMA" }, 502);
+  }
+
+  return jsonResponse({
+    headline: validated.data.headline,
+    summary: validated.data.summary,
+    nextStep: validated.data.nextStep,
+    model: groqRes.model,
+  });
+}
+
+const PlacePhotosRequestSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  locality: z.string().trim().max(120).optional(),
+  lat: z.number().min(18.7).max(19.6),
+  lng: z.number().min(72.6).max(73.4),
+});
+
+interface PlacePhotoPayload {
+  photoUri: string;
+  widthPx?: number;
+  heightPx?: number;
+  authorAttributions: { displayName: string; uri?: string }[];
+}
+
+async function handlePlacePhotos(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ status: "error", reason: "Forbidden origin", photos: [] }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ status: "error", reason: "Invalid JSON body", photos: [] }, 400);
+  }
+
+  const parsed = PlacePhotosRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ status: "error", reason: "INVALID_REQUEST", photos: [] }, 400);
+  }
+
+  const apiKey =
+    (await resolveEnvKey("GOOGLE_PLACES_API_KEY")) ||
+    (await resolveEnvKey("VITE_GOOGLE_MAPS_API_KEY"));
+  if (!apiKey) {
+    return jsonResponse({ status: "permission_denied", reason: "NO_API_KEY", photos: [] });
+  }
+
+  const d = parsed.data;
+  const textQuery = [d.name, d.locality, "Thane"].filter(Boolean).join(", ");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const searchRes = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask":
+          "places.id,places.displayName,places.formattedAddress,places.googleMapsUri,places.googleMapsLinks,places.photos",
+        "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+      },
+      body: JSON.stringify({
+        textQuery,
+        pageSize: 1,
+        languageCode: "en",
+        regionCode: "IN",
+        locationBias: {
+          circle: {
+            center: { latitude: d.lat, longitude: d.lng },
+            radius: 1500,
+          },
+        },
+      }),
+    });
+
+    if (searchRes.status === 403 || searchRes.status === 401) {
+      return jsonResponse({
+        status: "permission_denied",
+        reason: "PLACES_API_NOT_ENABLED",
+        photos: [],
+      });
+    }
+    if (searchRes.status === 429) {
+      return jsonResponse({ status: "error", reason: "RATE_LIMITED", photos: [] });
+    }
+    if (!searchRes.ok) {
+      return jsonResponse({ status: "error", reason: `HTTP_${searchRes.status}`, photos: [] });
+    }
+
+    const searchData = (await searchRes.json()) as {
+      places?: Array<{
+        id?: string;
+        displayName?: { text?: string };
+        formattedAddress?: string;
+        googleMapsUri?: string;
+        googleMapsLinks?: { photosUri?: string; placeUri?: string };
+        photos?: Array<{
+          name?: string;
+          widthPx?: number;
+          heightPx?: number;
+          authorAttributions?: Array<{ displayName?: string; uri?: string }>;
+        }>;
+      }>;
+    };
+
+    const place = searchData.places?.[0];
+    if (!place) {
+      return jsonResponse({ status: "empty", photos: [] });
+    }
+
+    const rawPhotos = (place.photos ?? []).slice(0, 8).filter((p) => Boolean(p.name));
+    const resolvedPhotos = (
+      await Promise.all(
+        rawPhotos.map(async (p): Promise<PlacePhotoPayload | null> => {
+          const mediaUrl =
+            `https://places.googleapis.com/v1/${p.name}/media` +
+            `?maxWidthPx=1000&maxHeightPx=750&skipHttpRedirect=true`;
+          const mediaRes = await fetch(mediaUrl, {
+            signal: controller.signal,
+            headers: {
+              "X-Goog-Api-Key": apiKey,
+              "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+            },
+          });
+          if (!mediaRes.ok) return null;
+          const mediaJson = (await mediaRes.json()) as { photoUri?: string };
+          if (!mediaJson.photoUri) return null;
+          const authors = (p.authorAttributions ?? [])
+            .filter((a) => Boolean(a.displayName))
+            .map((a) => {
+              const href = a.uri ? (a.uri.startsWith("//") ? `https:${a.uri}` : a.uri) : undefined;
+              return href
+                ? { displayName: a.displayName!, uri: href }
+                : { displayName: a.displayName! };
+            });
+          return {
+            photoUri: mediaJson.photoUri,
+            ...(typeof p.widthPx === "number" ? { widthPx: p.widthPx } : {}),
+            ...(typeof p.heightPx === "number" ? { heightPx: p.heightPx } : {}),
+            authorAttributions: authors,
+          };
+        }),
+      )
+    ).filter((p): p is PlacePhotoPayload => p !== null);
+
+    return jsonResponse({
+      status: resolvedPhotos.length > 0 ? "ready" : "empty",
+      placeId: place.id,
+      placeName: place.displayName?.text,
+      formattedAddress: place.formattedAddress,
+      googleMapsUri: place.googleMapsLinks?.photosUri ?? place.googleMapsUri,
+      photos: resolvedPhotos,
+    });
+  } catch {
+    return jsonResponse({ status: "error", reason: "NETWORK_ERROR", photos: [] });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function handleApiRequest(request: Request): Promise<Response | null> {
   const url = new URL(request.url);
   if (request.method !== "POST") return null;
@@ -1380,7 +2385,18 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   const isResearch = url.pathname === "/api/solar-research";
   const isSizing = url.pathname === "/api/solar-sizing";
   const isPeakSun = url.pathname === "/api/peak-sun-record";
-  if (!isAdvisor && !isResearch && !isSizing && !isPeakSun) {
+  const isSources = url.pathname === "/api/solar-sources";
+  const isBillCalc = url.pathname === "/api/bill-calculator";
+  const isPlacePhotos = url.pathname === "/api/place-photos";
+  if (
+    !isAdvisor &&
+    !isResearch &&
+    !isSizing &&
+    !isPeakSun &&
+    !isSources &&
+    !isBillCalc &&
+    !isPlacePhotos
+  ) {
     return null;
   }
 
@@ -1391,5 +2407,8 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   if (isAdvisor) return handleSolarAdvisorStream(request);
   if (isResearch) return handleSolarResearch(request);
   if (isSizing) return handleSolarSizing(request);
+  if (isSources) return handleSolarSources(request);
+  if (isBillCalc) return handleBillCalculator(request);
+  if (isPlacePhotos) return handlePlacePhotos(request);
   return handlePeakSunRecord(request);
 }
