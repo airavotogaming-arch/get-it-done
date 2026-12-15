@@ -1234,9 +1234,9 @@ function DashboardContent() {
                   <span className="text-muted-foreground">{t.heatLow}</span>
                   <span
                     aria-hidden="true"
-                    className="h-2 w-16 rounded-full border border-border bg-gradient-to-r from-background to-primary"
+                    className="h-2 w-16 rounded-full border border-border bg-gradient-to-r from-background to-sun"
                   />
-                  <span className="text-primary">{t.heatHigh}</span>
+                  <span className="text-sun">{t.heatHigh}</span>
                 </div>
               )}
             </div>

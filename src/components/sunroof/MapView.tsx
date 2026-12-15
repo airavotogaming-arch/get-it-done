@@ -359,11 +359,20 @@ function solarFluxFactor(
   return (0.2 + 0.8 * southT) * (0.45 + 0.55 * intensity);
 }
 
-const FLUX_RGB: [number, number, number] = [0.83, 0.96, 0.48];
+// Roof colouring across the whole map: one sun-yellow, stronger on better roofs.
+const ROOF_HEX = "#f5cc33";
+const FLUX_RGB: [number, number, number] = [0.96, 0.8, 0.2];
+
+/** Fill strength 0.35..0.85 for a roof, from its suitability score (60% and below is weakest). */
+function roofFillOpacity(suitability: number): number {
+  const t = Math.max(0, Math.min(1, (suitability - 60) / 35));
+  return 0.35 + 0.5 * t;
+}
+
 const SHADE_RGBA: Rgba = [0.05, 0.07, 0.07, 0.6];
 const SUN_ALPHA = 0.78;
 
-/** One accent only: shaded roof is a dark veil, and it turns lime as sun exposure rises. */
+/** Shaded roof is a dark veil, and it turns sun-yellow as sun exposure rises. */
 function solarFluxVertexColor(
   x: number,
   y: number,
@@ -395,6 +404,7 @@ function appendExtrudedRoofBuilding(
   isSelected: boolean,
   is3d: boolean,
   drawFlux: boolean,
+  flatRoof: Rgba | null = null,
 ) {
   if (xy.length < 3) return;
   let minX = Infinity;
@@ -428,6 +438,13 @@ function appendExtrudedRoofBuilding(
       pushColoredVert(fillBuf, a[0], a[1], 0.05, base);
       pushColoredVert(fillBuf, b[0], b[1], roofZ, lit);
       pushColoredVert(fillBuf, a[0], a[1], roofZ, lit);
+    }
+  }
+
+  if (flatRoof && !drawFlux) {
+    for (const idx of triangulatePolygonXY(xy)) {
+      const p = xy[idx];
+      if (p) pushColoredVert(fillBuf, p[0], p[1], roofZ + 0.04, flatRoof);
     }
   }
 
@@ -799,11 +816,7 @@ function GoogleMapLayers({
             const outline = footprintPolygon(b);
             if (outline.length < 3) continue;
 
-            let xy = outline.map(([lat, lng]) => toLocalEnu(lat, lng, sel.lat, sel.lng));
-            if (snap.showFocus) {
-              xy = clipPolygonToSquare(xy, halfBox - 0.5);
-              if (xy.length < 3) continue;
-            }
+            const xy = outline.map(([lat, lng]) => toLocalEnu(lat, lng, sel.lat, sel.lng));
 
             const roofZ = selectedRoofHeight(b);
 
@@ -821,7 +834,11 @@ function GoogleMapLayers({
             }
 
             const wallColor: Rgba = isSel ? [0.16, 0.18, 0.18, 0.9] : [0.12, 0.13, 0.13, 0.7];
-            const edgeColor: Rgba = [0.83, 0.96, 0.48, isSel ? 0.95 : 0.55];
+            const edgeColor: Rgba = [FLUX_RGB[0], FLUX_RGB[1], FLUX_RGB[2], isSel ? 0.95 : 0.7];
+            const flatRoof: Rgba | null =
+              snap.showFlux && !isSel
+                ? [FLUX_RGB[0], FLUX_RGB[1], FLUX_RGB[2], roofFillOpacity(b.suitability)]
+                : null;
 
             appendExtrudedRoofBuilding(
               triVerts,
@@ -834,6 +851,7 @@ function GoogleMapLayers({
               isSel,
               snap.is3d,
               snap.showFlux && isSel,
+              flatRoof,
             );
 
             if (isSel && snap.showMask) {
@@ -1019,11 +1037,7 @@ function GoogleMapLayers({
       const outline = footprintPolygon(b);
       if (outline.length < 3) continue;
 
-      let xy = outline.map(([lat, lng]) => toLocalEnu(lat, lng, selected.lat, selected.lng));
-      if (showFocus) {
-        xy = clipPolygonToSquare(xy, halfBox - 0.5);
-        if (xy.length < 3) continue;
-      }
+      const xy = outline.map(([lat, lng]) => toLocalEnu(lat, lng, selected.lat, selected.lng));
 
       if (is3d) {
         const hShadow = Math.min(26, estimatedHeightFor(b)) * 0.22;
@@ -1045,15 +1059,15 @@ function GoogleMapLayers({
       const geoRing = xy.map(([x, y]) => fromLocalEnu(x, y, selected.lat, selected.lng));
 
       if (showFlux) {
-        // Only the chosen roof gets the sun map; neighbours keep a thin outline.
+        // Every roof is filled sun-yellow (stronger = better roof); the chosen one gets the sun map.
         const basePoly = new google.maps.Polygon({
           paths: geoRing,
           clickable: true,
-          strokeColor: "#d4f57a",
-          strokeOpacity: isSel ? 0.95 : 0.45,
+          strokeColor: ROOF_HEX,
+          strokeOpacity: isSel ? 0.95 : 0.8,
           strokeWeight: isSel ? 1.6 : 1,
-          fillColor: "#0e1111",
-          fillOpacity: isSel ? 0.55 : 0,
+          fillColor: isSel ? "#0e1111" : ROOF_HEX,
+          fillOpacity: isSel ? 0.55 : roofFillOpacity(b.suitability),
           zIndex: isSel ? 16 : 9,
           map,
         });
@@ -1104,7 +1118,7 @@ function GoogleMapLayers({
           paths,
           clickable: false,
           strokeWeight: 0,
-          fillColor: "#d4f57a",
+          fillColor: ROOF_HEX,
           fillOpacity: fluxStepOpacity,
           zIndex: 13,
           map,
