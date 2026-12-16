@@ -3,7 +3,9 @@ import path from "node:path";
 import { z } from "zod";
 import {
   DEFAULT_CONFIG,
+  THANE_BOUNDS,
   estimateSanctionedLoadKw,
+  isInsideThaneCity,
   maxPhysicalPanelsForBuilding,
   subsidyFor,
   tariffFor,
@@ -2377,6 +2379,147 @@ async function handlePlacePhotos(request: Request): Promise<Response> {
   }
 }
 
+const PlaceSearchRequestSchema = z.object({
+  query: z.string().trim().min(2).max(120),
+});
+
+interface PlaceSearchCandidate {
+  id: string;
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+  type: "residential" | "commercial" | "society";
+}
+
+function classifyPlaceType(
+  types: string[] = [],
+  primaryType = "",
+  name = "",
+): "residential" | "commercial" | "society" {
+  const joined = `${primaryType} ${types.join(" ")} ${name}`.toLowerCase();
+  if (
+    /\b(shopping_mall|store|hospital|school|university|office|hotel|bank|restaurant|corporate|commercial|plaza|mall|it_park|industrial)\b/.test(
+      joined,
+    )
+  ) {
+    return "commercial";
+  }
+  if (
+    /\b(apartment|condominium|housing|society|tower|towers|residency|heights|complex|enclave|estate)\b/.test(
+      joined,
+    )
+  ) {
+    return "society";
+  }
+  return "commercial";
+}
+
+async function handlePlaceSearch(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ status: "error", reason: "Forbidden origin", places: [] }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ status: "error", reason: "Invalid JSON body", places: [] }, 400);
+  }
+
+  const parsed = PlaceSearchRequestSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ status: "error", reason: "INVALID_REQUEST", places: [] }, 400);
+  }
+
+  const apiKey =
+    (await resolveEnvKey("GOOGLE_PLACES_API_KEY")) ||
+    (await resolveEnvKey("VITE_GOOGLE_MAPS_API_KEY"));
+  if (!apiKey) {
+    return jsonResponse({ status: "permission_denied", reason: "NO_API_KEY", places: [] });
+  }
+
+  const q = parsed.data.query;
+  const textQuery = /\bthane\b/i.test(q) ? q : `${q}, Thane`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+
+  try {
+    const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": apiKey,
+        "X-Goog-FieldMask":
+          "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType",
+        "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+      },
+      body: JSON.stringify({
+        textQuery,
+        pageSize: 10,
+        languageCode: "en",
+        regionCode: "IN",
+        locationRestriction: {
+          rectangle: {
+            low: { latitude: THANE_BOUNDS.south, longitude: THANE_BOUNDS.west },
+            high: { latitude: THANE_BOUNDS.north, longitude: THANE_BOUNDS.east },
+          },
+        },
+      }),
+    });
+
+    if (res.status === 403 || res.status === 401) {
+      return jsonResponse({
+        status: "permission_denied",
+        reason: "PLACES_API_NOT_ENABLED",
+        places: [],
+      });
+    }
+    if (res.status === 429) {
+      return jsonResponse({ status: "error", reason: "RATE_LIMITED", places: [] });
+    }
+    if (!res.ok) {
+      return jsonResponse({ status: "error", reason: `HTTP_${res.status}`, places: [] });
+    }
+
+    const payload = (await res.json()) as {
+      places?: Array<{
+        id?: string;
+        displayName?: { text?: string };
+        formattedAddress?: string;
+        location?: { latitude?: number; longitude?: number };
+        types?: string[];
+        primaryType?: string;
+      }>;
+    };
+
+    const filtered: PlaceSearchCandidate[] = [];
+    for (const p of payload.places ?? []) {
+      const lat = p.location?.latitude;
+      const lng = p.location?.longitude;
+      const name = p.displayName?.text?.trim();
+      const address = p.formattedAddress?.trim() ?? "Thane, Maharashtra";
+      if (!p.id || !name || typeof lat !== "number" || typeof lng !== "number") continue;
+      if (!isInsideThaneCity(lat, lng, address)) continue;
+      filtered.push({
+        id: p.id,
+        name,
+        address,
+        lat,
+        lng,
+        type: classifyPlaceType(p.types, p.primaryType, name),
+      });
+    }
+
+    return jsonResponse({ status: "ready", places: filtered.slice(0, 8) });
+  } catch {
+    return jsonResponse({ status: "error", reason: "NETWORK_ERROR", places: [] });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function handleApiRequest(request: Request): Promise<Response | null> {
   const url = new URL(request.url);
   if (request.method !== "POST") return null;
@@ -2388,6 +2531,7 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   const isSources = url.pathname === "/api/solar-sources";
   const isBillCalc = url.pathname === "/api/bill-calculator";
   const isPlacePhotos = url.pathname === "/api/place-photos";
+  const isPlaceSearch = url.pathname === "/api/place-search";
   if (
     !isAdvisor &&
     !isResearch &&
@@ -2395,7 +2539,8 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
     !isPeakSun &&
     !isSources &&
     !isBillCalc &&
-    !isPlacePhotos
+    !isPlacePhotos &&
+    !isPlaceSearch
   ) {
     return null;
   }
@@ -2410,5 +2555,6 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   if (isSources) return handleSolarSources(request);
   if (isBillCalc) return handleBillCalculator(request);
   if (isPlacePhotos) return handlePlacePhotos(request);
+  if (isPlaceSearch) return handlePlaceSearch(request);
   return handlePeakSunRecord(request);
 }

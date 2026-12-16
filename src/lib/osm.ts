@@ -1,8 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
+  THANE_BOUNDS,
   estimateBaselineBill,
   estimateSuitability,
+  isInsideThaneCity,
   polygonAreaM2,
   polygonCentroid,
   type Building,
@@ -11,15 +13,8 @@ import {
 
 const OVERPASS_URL = "https://overpass.openstreetmap.fr/api/interpreter";
 const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+const PHOTON_URL = "https://photon.komoot.io/api/";
 const USER_AGENT = "SunRoofThane/1.0 (https://sunroof-thane.local)";
-
-// Thane bounding box guard
-const THANE_BOUNDS = {
-  south: 19.14,
-  west: 72.92,
-  north: 19.31,
-  east: 73.04,
-};
 
 const THANE_LOCALITY_MR: Record<string, string> = {
   thane: "ठाणे",
@@ -96,8 +91,30 @@ function translateLocalityMr(locality: string): string {
 interface OverpassElement {
   type: string;
   id: number;
+  lat?: number;
+  lon?: number;
+  center?: { lat: number; lon: number };
   tags?: Record<string, string>;
   geometry?: Array<{ lat: number; lon: number }>;
+  members?: Array<{
+    type: string;
+    role: string;
+    geometry?: Array<{ lat: number; lon: number }>;
+  }>;
+}
+
+interface PhotonFeature {
+  geometry?: { coordinates?: [number, number] };
+  properties?: {
+    osm_id?: number;
+    name?: string;
+    street?: string;
+    district?: string;
+    locality?: string;
+    city?: string;
+    osm_key?: string;
+    osm_value?: string;
+  };
 }
 
 interface NominatimItem {
@@ -165,10 +182,17 @@ function cleanRing(pts: [number, number][]): [number, number][] {
 }
 
 function overpassElementToBuilding(el: OverpassElement): Building | null {
-  if (!el.geometry || el.geometry.length < 3) return null;
+  let rawGeom = el.geometry;
+  if ((!rawGeom || rawGeom.length < 3) && Array.isArray(el.members)) {
+    const outer = el.members.find(
+      (m) => m.role === "outer" && m.geometry && m.geometry.length >= 3,
+    );
+    rawGeom = outer?.geometry;
+  }
+  if (!rawGeom || rawGeom.length < 3) return null;
   const tags = el.tags ?? {};
   const polygon = cleanRing(
-    el.geometry.map((p) => [+p.lat.toFixed(6), +p.lon.toFixed(6)] as [number, number]),
+    rawGeom.map((p) => [+p.lat.toFixed(6), +p.lon.toFixed(6)] as [number, number]),
   );
   if (polygon.length < 3) return null;
 
@@ -317,6 +341,44 @@ function pointInPolygon(lat: number, lng: number, poly: [number, number][]): boo
   return inside;
 }
 
+function escapeOverpassRegex(input: string): string {
+  return input.replace(/[\\^$.*+?()[\]{}|"]/g, "\\$&");
+}
+
+async function snapPointToBuilding(
+  lat: number,
+  lng: number,
+  radiusM = 65,
+  preferredName?: string,
+  preferredAddress?: string,
+): Promise<Building | null> {
+  const nearby = await queryOverpass(
+    `[out:json][timeout:9];(way["building"](around:${radiusM},${lat.toFixed(6)},${lng.toFixed(6)});relation["building"](around:${radiusM},${lat.toFixed(6)},${lng.toFixed(6)}););out geom 10;`,
+  );
+  const parsed = nearby
+    .map(overpassElementToBuilding)
+    .filter((b): b is Building => b !== null && isInsideThaneCity(b.lat, b.lng, b.address));
+
+  if (parsed.length === 0) return null;
+
+  const exact = parsed.find((b) => b.polygon && pointInPolygon(lat, lng, b.polygon));
+  const best =
+    exact ??
+    parsed.sort(
+      (a, z) => Math.hypot(a.lat - lat, a.lng - lng) - Math.hypot(z.lat - lat, z.lng - lng),
+    )[0] ??
+    null;
+
+  if (!best) return null;
+  if (preferredName && best.name.startsWith("Thane Roof #")) {
+    best.name = preferredName;
+  }
+  if (preferredAddress && best.address === "Thane, Maharashtra") {
+    best.address = preferredAddress;
+  }
+  return best;
+}
+
 export const searchOsmBuildings = createServerFn({ method: "GET" })
   .validator(
     z.object({
@@ -325,39 +387,76 @@ export const searchOsmBuildings = createServerFn({ method: "GET" })
   )
   .handler(async ({ data }): Promise<Building[]> => {
     const q = data.query;
-    const url =
-      `${NOMINATIM_URL}?q=${encodeURIComponent(`${q}, Thane, Maharashtra`)}` +
-      `&format=json&polygon_geojson=1&addressdetails=1&limit=8` +
+    const nomUrl =
+      `${NOMINATIM_URL}?q=${encodeURIComponent(q.toLowerCase().includes("thane") ? q : `${q}, Thane, Maharashtra`)}` +
+      `&format=json&polygon_geojson=1&addressdetails=1&limit=10` +
       `&viewbox=${THANE_BOUNDS.west},${THANE_BOUNDS.north},${THANE_BOUNDS.east},${THANE_BOUNDS.south}&bounded=1`;
+
+    const photonUrl =
+      `${PHOTON_URL}?q=${encodeURIComponent(q.toLowerCase().includes("thane") ? q : `${q} Thane`)}` +
+      `&lat=19.2183&lon=72.9781` +
+      `&bbox=${THANE_BOUNDS.west},${THANE_BOUNDS.south},${THANE_BOUNDS.east},${THANE_BOUNDS.north}&limit=10`;
+
+    const safeRegex = escapeOverpassRegex(q);
+    const overpassQuery =
+      `[out:json][timeout:9];` +
+      `(way["name"~"${safeRegex}",i]["building"](${THANE_BOUNDS.south},${THANE_BOUNDS.west},${THANE_BOUNDS.north},${THANE_BOUNDS.east});` +
+      `node["name"~"${safeRegex}",i](${THANE_BOUNDS.south},${THANE_BOUNDS.west},${THANE_BOUNDS.north},${THANE_BOUNDS.east}););out geom 10;`;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 9000);
-    let items: NominatimItem[] = [];
-    try {
-      const res = await fetch(url, {
+
+    const [nomItems, photonFeatures, overpassItems] = await Promise.all([
+      fetch(nomUrl, {
         headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
         signal: controller.signal,
-      });
-      if (res.ok) {
-        items = (await res.json()) as NominatimItem[];
-      }
-    } catch {
-      items = [];
-    } finally {
-      clearTimeout(timer);
-    }
+      })
+        .then((r) => (r.ok ? (r.json() as Promise<NominatimItem[]>) : []))
+        .catch(() => [] as NominatimItem[]),
+      fetch(photonUrl, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        signal: controller.signal,
+      })
+        .then(async (r) => {
+          if (!r.ok) return [] as PhotonFeature[];
+          const payload = (await r.json()) as { features?: PhotonFeature[] };
+          return Array.isArray(payload.features) ? payload.features : [];
+        })
+        .catch(() => [] as PhotonFeature[]),
+      queryOverpass(overpassQuery),
+    ]).finally(() => clearTimeout(timer));
 
     const results: Building[] = [];
     const seen = new Set<string>();
+    const pointCandidates: Array<{ lat: number; lng: number; name?: string; address?: string }> =
+      [];
 
-    for (const item of items) {
+    // 1. Overpass direct building polygons matching the query name inside Thane
+    for (const el of overpassItems) {
+      if (el.geometry && el.geometry.length >= 3) {
+        const b = overpassElementToBuilding(el);
+        if (b && isInsideThaneCity(b.lat, b.lng, b.address) && !seen.has(b.id)) {
+          seen.add(b.id);
+          results.push(b);
+        }
+      } else {
+        const lat = el.lat ?? el.center?.lat;
+        const lng = el.lon ?? el.center?.lon;
+        const name = el.tags?.["name"];
+        if (lat != null && lng != null && name && isInsideThaneCity(lat, lng)) {
+          pointCandidates.push({ lat, lng, name });
+        }
+      }
+    }
+
+    // 2. Nominatim polygons & point POIs strictly inside Thane city
+    for (const item of nomItems) {
       if (!item.osm_id) continue;
-      // Skip giant city/suburb administrative boundaries
-      if (item.class === "boundary" || item.class === "place") continue;
+      if (item.class === "boundary" && item.type === "administrative") continue;
 
       const lat = Number(item.lat);
       const lng = Number(item.lon);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      if (!isInsideThaneCity(lat, lng, item.display_name)) continue;
 
       const ring = extractGeoJsonRing(item.geojson);
       if (ring && ring.length >= 3) {
@@ -399,25 +498,36 @@ export const searchOsmBuildings = createServerFn({ method: "GET" })
         }
       }
 
-      // If Nominatim returned a point (e.g. a shop/clinic inside a building), snap to nearby Overpass building
-      const nearby = await queryOverpass(
-        `[out:json][timeout:8];way["building"](around:40,${lat},${lng});out geom 3;`,
-      );
-      for (const el of nearby) {
-        const parsed = overpassElementToBuilding(el);
-        if (!parsed) continue;
-        if (item.name && parsed.name.startsWith("Thane Roof #")) {
-          parsed.name = item.name;
-        }
-        if (!seen.has(parsed.id)) {
-          seen.add(parsed.id);
-          results.push(parsed);
-        }
-        break;
+      pointCandidates.push({
+        lat,
+        lng,
+        ...(item.name ? { name: item.name } : {}),
+        ...(item.display_name ? { address: item.display_name } : {}),
+      });
+    }
+
+    // 3. Photon OSM geocoder POIs strictly inside Thane city
+    for (const feat of photonFeatures) {
+      const coords = feat.geometry?.coordinates;
+      const p = feat.properties;
+      if (!coords || coords.length < 2 || !p?.name) continue;
+      const [lng, lat] = coords;
+      const addr = [p.name, p.street, p.district ?? p.locality, p.city].filter(Boolean).join(", ");
+      if (!isInsideThaneCity(lat, lng, addr)) continue;
+      pointCandidates.push({ lat, lng, name: p.name, address: addr });
+    }
+
+    // Snap top point candidates to real OSM building footprints (up to 4 extra snaps)
+    for (const pt of pointCandidates.slice(0, 4)) {
+      if (results.length >= 8) break;
+      const snapped = await snapPointToBuilding(pt.lat, pt.lng, 65, pt.name, pt.address);
+      if (snapped && !seen.has(snapped.id)) {
+        seen.add(snapped.id);
+        results.push(snapped);
       }
     }
 
-    return results;
+    return results.slice(0, 8);
   });
 
 export const fetchOsmBuildingsInBounds = createServerFn({ method: "GET" })
@@ -453,7 +563,9 @@ export const fetchOsmBuildingsInBounds = createServerFn({ method: "GET" })
       `[out:json][timeout:12];way["building"](${bbox});out geom 45;`,
     );
 
-    const parsed = elements.map(overpassElementToBuilding).filter((b): b is Building => b !== null);
+    const parsed = elements
+      .map(overpassElementToBuilding)
+      .filter((b): b is Building => b !== null && isInsideThaneCity(b.lat, b.lng, b.address));
 
     // Prioritize named buildings and larger roofs
     parsed.sort((a, z) => {
@@ -473,39 +585,33 @@ export const lookupOsmBuildingAtPoint = createServerFn({ method: "GET" })
     z.object({
       lat: z.number().min(THANE_BOUNDS.south).max(THANE_BOUNDS.north),
       lng: z.number().min(THANE_BOUNDS.west).max(THANE_BOUNDS.east),
+      preferredName: z.string().trim().max(160).optional(),
+      preferredAddress: z.string().trim().max(240).optional(),
     }),
   )
   .handler(async ({ data }): Promise<Building | null> => {
+    if (!isInsideThaneCity(data.lat, data.lng, data.preferredAddress)) return null;
+
     const ptKey = `${data.lat.toFixed(4)},${data.lng.toFixed(4)}`;
     const cached = getCachedPoint(ptKey);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      if (cached && data.preferredName && cached.name.startsWith("Thane Roof #")) {
+        return {
+          ...cached,
+          name: data.preferredName,
+          ...(data.preferredAddress ? { address: data.preferredAddress } : {}),
+        };
+      }
+      return cached;
+    }
 
-    const elements = await queryOverpass(
-      `[out:json][timeout:10];way["building"](around:35,${data.lat.toFixed(6)},${data.lng.toFixed(6)});out geom 8;`,
+    const best = await snapPointToBuilding(
+      data.lat,
+      data.lng,
+      65,
+      data.preferredName,
+      data.preferredAddress,
     );
-    const buildings = elements
-      .map(overpassElementToBuilding)
-      .filter((b): b is Building => b !== null);
-
-    if (buildings.length === 0) {
-      setCachedPoint(ptKey, null);
-      return null;
-    }
-
-    // Prefer a polygon that contains the clicked coordinate
-    const exact = buildings.find((b) => b.polygon && pointInPolygon(data.lat, data.lng, b.polygon));
-    if (exact) {
-      setCachedPoint(ptKey, exact);
-      return exact;
-    }
-
-    // Otherwise nearest centroid
-    buildings.sort((a, z) => {
-      const da = Math.hypot(a.lat - data.lat, a.lng - data.lng);
-      const dz = Math.hypot(z.lat - data.lat, z.lng - data.lng);
-      return da - dz;
-    });
-    const best = buildings[0] ?? null;
     setCachedPoint(ptKey, best);
     return best;
   });

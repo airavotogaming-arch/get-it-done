@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { APIProvider } from "@vis.gl/react-google-maps";
+import { APIProvider, useMapsLibrary } from "@vis.gl/react-google-maps";
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,6 +20,7 @@ import {
   Leaf,
   Loader2,
   Map as MapIcon,
+  MapPin,
   Maximize,
   Minus,
   PiggyBank,
@@ -42,8 +43,10 @@ import { fmt, fmtInrCompact } from "@/lib/i18n";
 import { fetchSolarSizing, fetchSolarSources } from "@/lib/ai";
 import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
 import {
+  THANE_BOUNDS,
   calc,
   fitPanelsOnRoof,
+  isInsideThaneCity,
   PANEL_WATT_OPTIONS,
   type Building,
   type BuildingType,
@@ -125,10 +128,15 @@ function DashboardContent() {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [osmResults, setOsmResults] = useState<Building[]>([]);
+  const [googleResults, setGoogleResults] = useState<
+    Array<{ id: string; name: string; address: string; lat: number; lng: number }>
+  >([]);
+  const [googleSearchDenied, setGoogleSearchDenied] = useState(false);
   const [searchingOsm, setSearchingOsm] = useState(false);
   const [loadingArea, setLoadingArea] = useState(false);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<"map" | "card">("map");
+  const placesLib = useMapsLibrary("places");
   const map = useRef<MapController | null>(null);
   const searchSeq = useRef(0);
 
@@ -276,40 +284,158 @@ function DashboardContent() {
     [buildings, focusBuilding],
   );
 
+  const searchGoogleThanePlaces = useCallback(
+    async (
+      q: string,
+    ): Promise<Array<{ id: string; name: string; address: string; lat: number; lng: number }>> => {
+      if (googleSearchDenied) return [];
+      const textQuery = /\bthane\b/i.test(q) ? q : `${q}, Thane`;
+
+      if (placesLib?.Place?.searchByText) {
+        try {
+          const { places } = await placesLib.Place.searchByText({
+            textQuery,
+            fields: ["id", "displayName", "formattedAddress", "location"],
+            locationRestriction: {
+              south: THANE_BOUNDS.south,
+              west: THANE_BOUNDS.west,
+              north: THANE_BOUNDS.north,
+              east: THANE_BOUNDS.east,
+            },
+            maxResultCount: 10,
+            region: "IN",
+            language: "en",
+          });
+          const out: Array<{
+            id: string;
+            name: string;
+            address: string;
+            lat: number;
+            lng: number;
+          }> = [];
+          for (const p of places ?? []) {
+            const loc = p.location;
+            const lat = typeof loc?.lat === "function" ? loc.lat() : undefined;
+            const lng = typeof loc?.lng === "function" ? loc.lng() : undefined;
+            const name = p.displayName?.trim();
+            const address = p.formattedAddress?.trim() ?? "Thane, Maharashtra";
+            if (!p.id || !name || lat === undefined || lng === undefined) continue;
+            if (!isInsideThaneCity(lat, lng, address)) continue;
+            out.push({ id: p.id, name, address, lat, lng });
+          }
+          if (out.length > 0) return out.slice(0, 6);
+        } catch {
+          // Fall through once to server proxy
+        }
+      }
+
+      try {
+        const res = await fetch("/api/place-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: q }),
+        });
+        const data = (await res.json()) as {
+          status?: "ready" | "permission_denied" | "error";
+          places?: Array<{ id: string; name: string; address: string; lat: number; lng: number }>;
+        };
+        if (data.status === "permission_denied") {
+          setGoogleSearchDenied(true);
+          return [];
+        }
+        return (data.places ?? [])
+          .filter((p) => isInsideThaneCity(p.lat, p.lng, p.address))
+          .slice(0, 6);
+      } catch {
+        return [];
+      }
+    },
+    [googleSearchDenied, placesLib],
+  );
+
+  const selectGooglePlace = useCallback(
+    async (place: { id: string; name: string; address: string; lat: number; lng: number }) => {
+      setQuery("");
+      setSearchOpen(false);
+      setLoadingArea(true);
+      setMapNotice(null);
+      try {
+        const snapped = await lookupOsmBuildingAtPoint({
+          data: {
+            lat: place.lat,
+            lng: place.lng,
+            preferredName: place.name,
+            preferredAddress: place.address,
+          },
+        });
+        if (snapped) {
+          focusBuilding({
+            ...snapped,
+            name: snapped.name.startsWith("Thane Roof #") ? place.name : snapped.name,
+            address: place.address || snapped.address,
+          });
+        } else {
+          map.current?.flyTo(place.lat, place.lng, 19.2);
+          setMapNotice(t.googleMovedMapNotice.replace("{name}", place.name));
+        }
+      } catch {
+        map.current?.flyTo(place.lat, place.lng, 19.2);
+        setMapNotice(t.googleMovedMapNotice.replace("{name}", place.name));
+      } finally {
+        setLoadingArea(false);
+      }
+    },
+    [focusBuilding, t.googleMovedMapNotice],
+  );
+
   useEffect(() => {
     const q = query.trim();
     if (!searchOpen || q.length < 3) return;
     const seq = ++searchSeq.current;
     const timer = setTimeout(() => {
       setSearchingOsm(true);
-      void searchOsmBuildings({ data: { query: q } })
-        .then((found) => {
+      void Promise.all([
+        searchGoogleThanePlaces(q),
+        searchOsmBuildings({ data: { query: q } }).catch(() => [] as Building[]),
+      ])
+        .then(([gPlaces, osmFound]) => {
           if (searchSeq.current !== seq) return;
-          setOsmResults(found);
-          if (found.length > 0) addBuildings(found);
-        })
-        .catch(() => {
-          // Allow manual retry on transient OSM error
+          setGoogleResults(gPlaces);
+          setOsmResults(osmFound);
+          if (osmFound.length > 0) addBuildings(osmFound);
         })
         .finally(() => {
           if (searchSeq.current === seq) setSearchingOsm(false);
         });
-    }, 400);
+    }, 380);
     return () => clearTimeout(timer);
-  }, [query, searchOpen, addBuildings]);
+  }, [query, searchOpen, addBuildings, searchGoogleThanePlaces]);
 
   const handleOsmSearch = async () => {
     const q = query.trim();
-    if (q.length < 2 || searchingOsm) return;
+    if (q.length < 2) return;
+    setSearchOpen(true);
+    if (searchingOsm) return;
     const seq = ++searchSeq.current;
     setSearchingOsm(true);
     try {
-      const found = await searchOsmBuildings({ data: { query: q } });
+      const [gPlaces, osmFound] = await Promise.all([
+        searchGoogleThanePlaces(q),
+        searchOsmBuildings({ data: { query: q } }).catch(() => [] as Building[]),
+      ]);
       if (searchSeq.current !== seq) return;
-      setOsmResults(found);
-      if (found.length > 0) addBuildings(found);
+      setGoogleResults(gPlaces);
+      setOsmResults(osmFound);
+      if (osmFound.length > 0) addBuildings(osmFound);
+      if (gPlaces.length > 0) {
+        await selectGooglePlace(gPlaces[0]!);
+      } else if (osmFound.length > 0) {
+        focusBuilding(osmFound[0]!);
+        setQuery("");
+        setSearchOpen(false);
+      }
     } catch {
-      setMapNotice("OpenStreetMap search is temporarily unavailable. Try again shortly.");
+      setMapNotice("Search is temporarily unavailable. Try again shortly.");
     } finally {
       if (searchSeq.current === seq) setSearchingOsm(false);
     }
@@ -517,6 +643,8 @@ function DashboardContent() {
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setOsmResults([]);
+                  setGoogleResults([]);
+                  setSearchOpen(true);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
@@ -531,7 +659,7 @@ function DashboardContent() {
               {searchingOsm && <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
             </div>
             {searchOpen && (
-              <div className="glass pointer-events-auto absolute inset-x-0 top-11 z-30 max-h-80 overflow-y-auto rounded-2xl p-1.5">
+              <div className="glass sr-scrollbar pointer-events-auto absolute inset-x-0 top-11 z-30 max-h-80 overflow-y-auto rounded-2xl p-1.5">
                 {query.trim().length >= 2 && (
                   <button
                     type="button"
@@ -539,36 +667,82 @@ function DashboardContent() {
                     onClick={() => void handleOsmSearch()}
                     className="mb-1 flex w-full items-center gap-2 rounded-xl bg-primary/15 px-3 py-2 text-left text-xs font-semibold text-primary hover:bg-primary/25"
                   >
-                    <Globe className="size-3.5 shrink-0" />
+                    <Search className="size-3.5 shrink-0" />
                     <span className="truncate">
-                      {searchingOsm ? t.osmSearching : `${t.osmSearchBtn}: "${query.trim()}"`}
+                      {searchingOsm ? t.searchingThane : `${t.osmSearchBtn}: "${query.trim()}"`}
                     </span>
                   </button>
                 )}
-                {osmResults.map((b) => (
-                  <button
-                    key={`osm-${b.id}`}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      focusBuilding(b);
-                      setQuery("");
-                      setSearchOpen(false);
-                    }}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
-                  >
-                    <Globe className="size-4 shrink-0 text-primary" />
-                    <span className="min-w-0 flex-1 truncate">{b.name}</span>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {fmt(b.footprint)} m²
-                    </span>
-                  </button>
-                ))}
-                {matches.length === 0 && osmResults.length === 0 && (
-                  <p className="p-3 text-sm text-muted-foreground">{t.noResults}</p>
+
+                {googleResults.length > 0 && (
+                  <div className="mb-1">
+                    <div className="px-3 py-1 text-[10px] font-bold tracking-wider text-primary uppercase">
+                      {t.googleSearchSection}
+                    </div>
+                    {googleResults.map((g) => (
+                      <button
+                        key={`gmp-${g.id}`}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void selectGooglePlace(g)}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
+                      >
+                        <MapPin className="size-4 shrink-0 text-primary" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold text-foreground">
+                            {g.name}
+                          </span>
+                          <span className="block truncate text-[11px] text-muted-foreground">
+                            {g.address}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 )}
+
+                {osmResults.length > 0 && (
+                  <div className="mb-1">
+                    <div className="px-3 py-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
+                      {t.osmSearchSection}
+                    </div>
+                    {osmResults.map((b) => (
+                      <button
+                        key={`osm-${b.id}`}
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          focusBuilding(b);
+                          setQuery("");
+                          setSearchOpen(false);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
+                      >
+                        <Globe className="size-4 shrink-0 text-primary" />
+                        <span className="min-w-0 flex-1 truncate">{b.name}</span>
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                          {fmt(b.footprint)} m²
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {matches.length === 0 && osmResults.length === 0 && googleResults.length === 0 && (
+                  <div className="p-3 text-xs text-muted-foreground">
+                    <p className="text-sm">{searchingOsm ? t.searchingThane : t.noResults}</p>
+                    {googleSearchDenied && !searchingOsm && (
+                      <p className="mt-1 text-[11px] leading-snug text-warning">
+                        {t.googlePlacesSearchNote}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 {matches.map((b) => (
                   <button
                     key={b.id}
+                    type="button"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       focusBuilding(b);

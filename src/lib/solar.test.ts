@@ -10,6 +10,7 @@ import {
   emiFor,
   estimateBillScenario,
   fitPanelsOnRoof,
+  isInsideThaneCity,
   panelLayoutFor,
   polygonAreaM2,
   subsidyFor,
@@ -312,5 +313,20 @@ describe("panel placement", () => {
     expect(fmtInrCompact(12500000, "en")).toBe("₹1.25 Cr");
     expect(fmtInrCompact(12900, "en")).toBe("₹12,900");
     expect(fmtInrCompact(302400, "mr")).toBe("₹3.02 लाख");
+  });
+
+  it("restricts locations strictly inside Thane Municipal Corporation limits", () => {
+    // Viviana Mall, Hiranandani Estate, Ghodbunder Gaimukh, Kalwa, Mumbra, Diva
+    expect(isInsideThaneCity(19.2089, 72.9718, "Viviana Mall, Thane West")).toBe(true);
+    expect(isInsideThaneCity(19.2528, 72.9825, "Hiranandani Estate, Thane West")).toBe(true);
+    expect(isInsideThaneCity(19.286, 72.952, "Gaimukh, Ghodbunder Road, Thane")).toBe(true);
+    expect(isInsideThaneCity(19.1965, 72.999, "Kalwa, Thane")).toBe(true);
+    expect(isInsideThaneCity(19.177, 73.025, "Mumbra, Thane")).toBe(true);
+    expect(isInsideThaneCity(19.188, 73.046, "Diva, Thane")).toBe(true);
+
+    // Outside neighbors: Airoli, Mulund West, Bhiwandi
+    expect(isInsideThaneCity(19.1579, 72.9935, "Sector 5, Airoli, Navi Mumbai")).toBe(false);
+    expect(isInsideThaneCity(19.1726, 72.9565, "Mulund West, Mumbai")).toBe(false);
+    expect(isInsideThaneCity(19.2813, 73.0483, "Bhiwandi, Maharashtra")).toBe(false);
   });
 });

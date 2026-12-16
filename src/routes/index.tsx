@@ -1,8 +1,52 @@
 import { lazy, Suspense } from "react";
 import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 
+const CHUNK_RELOAD_KEY = "sunroof_chunk_reload_at";
+
+function isDynamicImportError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("Failed to fetch dynamically imported module") ||
+    msg.includes("Importing a module script failed") ||
+    msg.includes("Loading chunk")
+  );
+}
+
 // The dashboard uses a browser-only map, so it loads after the page opens.
-const Dashboard = lazy(() => import("@/components/sunroof/Dashboard"));
+// Retry briefly on transient dev-server restarts and trigger at most one reload if Vite dep hashes changed.
+const Dashboard = lazy(async () => {
+  try {
+    const mod = await import("@/components/sunroof/Dashboard");
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+    return mod;
+  } catch (firstError) {
+    if (!isDynamicImportError(firstError)) throw firstError;
+    await new Promise((r) => setTimeout(r, 500));
+    try {
+      return await import("@/components/sunroof/Dashboard");
+    } catch (secondError) {
+      if (typeof window !== "undefined" && isDynamicImportError(secondError)) {
+        try {
+          const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? "0");
+          if (!Number.isFinite(last) || Date.now() - last > 15_000) {
+            window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+            window.location.reload();
+            return new Promise<typeof import("@/components/sunroof/Dashboard")>(() => {});
+          }
+        } catch {
+          // Fall through to error boundary
+        }
+      }
+      throw secondError;
+    }
+  }
+});
 
 const title = "SunRoof Thane — Rooftop Solar Potential Estimator";
 const description =

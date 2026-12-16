@@ -71,6 +71,88 @@ export interface Building {
   isLiveOsm?: boolean;
 }
 
+/** Official Thane city / TMC bounding rectangle (covers Ghodbunder, Naupada, Wagle, Kalwa, Mumbra, Diva). */
+export const THANE_BOUNDS = {
+  south: 19.131,
+  west: 72.91,
+  north: 19.302,
+  east: 73.078,
+} as const;
+
+/** Simplified 42-vertex official Thane Subdistrict / TMC municipal boundary polygon. */
+export const THANE_CITY_POLYGON: [number, number][] = [
+  [19.244, 72.9104],
+  [19.2176, 72.9241],
+  [19.2019, 72.9412],
+  [19.1886, 72.9407],
+  [19.188, 72.9443],
+  [19.1879, 72.9464],
+  [19.1878, 72.9475],
+  [19.1847, 72.9533],
+  [19.1852, 72.955],
+  [19.1838, 72.9559],
+  [19.1827, 72.9573],
+  [19.1819, 72.9585],
+  [19.1808, 72.959],
+  [19.1791, 72.9598],
+  [19.1789, 72.9611],
+  [19.1784, 72.9625],
+  [19.1769, 72.9645],
+  [19.1778, 72.9678],
+  [19.1759, 72.9687],
+  [19.1704, 72.9817],
+  [19.1892, 72.9963],
+  [19.1844, 73.0103],
+  [19.1339, 73.036],
+  [19.1429, 73.0736],
+  [19.1519, 73.0748],
+  [19.1579, 73.0736],
+  [19.1673, 73.0708],
+  [19.1714, 73.0717],
+  [19.1735, 73.0679],
+  [19.1782, 73.0698],
+  [19.1863, 73.0707],
+  [19.1899, 73.0743],
+  [19.1969, 73.067],
+  [19.2031, 73.0612],
+  [19.2044, 73.0217],
+  [19.254, 72.9989],
+  [19.2842, 72.9849],
+  [19.3002, 72.956],
+  [19.287, 72.9331],
+  [19.2793, 72.9313],
+  [19.2702, 72.9289],
+  [19.2535, 72.9147],
+];
+
+const OUTSIDE_THANE_CITY_RE =
+  /\b(airoli|navi mumbai|mulund|bhiwandi|kalyan|dombivli|mira road|bhayandar|borivali|powai|ghansoli|koparkhairane|vashi)\b/i;
+
+/** Returns true strictly for coordinates inside Thane Municipal Corporation / Thane city limits. */
+export function isInsideThaneCity(lat: number, lng: number, address?: string): boolean {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (
+    lat < THANE_BOUNDS.south ||
+    lat > THANE_BOUNDS.north ||
+    lng < THANE_BOUNDS.west ||
+    lng > THANE_BOUNDS.east
+  ) {
+    return false;
+  }
+  if (address && OUTSIDE_THANE_CITY_RE.test(address) && !/\bthane\b/i.test(address)) {
+    return false;
+  }
+  let inside = false;
+  for (let i = 0, j = THANE_CITY_POLYGON.length - 1; i < THANE_CITY_POLYGON.length; j = i++) {
+    const [yi, xi] = THANE_CITY_POLYGON[i]!;
+    const [yj, xj] = THANE_CITY_POLYGON[j]!;
+    const intersect =
+      yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
 /** Geodesic planar-projected area (m²) for a lat/lng polygon ring. */
 export function polygonAreaM2(polygon: [number, number][]): number {
   if (polygon.length < 3) return 0;
