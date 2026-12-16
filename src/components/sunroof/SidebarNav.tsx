@@ -6,10 +6,10 @@ import {
   GitCompareArrows,
   LayoutDashboard,
   Settings,
-  Sun,
 } from "lucide-react";
 import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "./BrandLogo";
 
 export function SidebarNav({ onDashboardClick }: { onDashboardClick?: () => void }) {
   const { t } = useSolar();
@@ -64,9 +64,9 @@ export function SidebarNav({ onDashboardClick }: { onDashboardClick?: () => void
         to="/"
         title={t.appName}
         aria-label={t.appName}
-        className="hidden size-10 place-items-center rounded-full bg-primary text-primary-foreground transition-transform hover:scale-105 lg:mb-2 lg:grid"
+        className="hidden size-10 place-items-center rounded-full border border-primary/35 bg-[#0c0e0d] transition-transform hover:scale-105 lg:mb-2 lg:grid"
       >
-        <Sun className="size-5" />
+        <BrandLogo className="h-5 w-auto" />
       </Link>
       {items.map((item) => (
         <Link

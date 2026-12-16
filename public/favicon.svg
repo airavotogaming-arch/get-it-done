@@ -1,33 +1,46 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#17201e" />
-      <stop offset="100%" stop-color="#0b0f0e" />
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131715" />
+      <stop offset="100%" stop-color="#070808" />
     </linearGradient>
-    <linearGradient id="sun" x1="20" y1="10" x2="44" y2="34" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#fef08a" />
-      <stop offset="55%" stop-color="#facc15" />
-      <stop offset="100%" stop-color="#f59e0b" />
+    <linearGradient id="panel" x1="30" y1="14" x2="56" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e2fb52" />
+      <stop offset="50%" stop-color="#a3e635" />
+      <stop offset="100%" stop-color="#2eb825" />
     </linearGradient>
-    <linearGradient id="panel" x1="16" y1="30" x2="48" y2="50" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#164e78" />
-      <stop offset="100%" stop-color="#0b243d" />
+    <linearGradient id="pin" x1="22" y1="24" x2="34" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e4fc58" />
+      <stop offset="100%" stop-color="#58c718" />
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#d4f56a" stroke-opacity="0.45" stroke-width="2.5" />
-  <!-- Solar sun disc + subtle rays -->
-  <circle cx="40" cy="21" r="10" fill="url(#sun)" />
-  <g stroke="#facc15" stroke-width="2.5" stroke-linecap="round">
-    <line x1="40" y1="7" x2="40" y2="9.5" />
-    <line x1="54" y1="21" x2="51.5" y2="21" />
-    <line x1="50" y1="11" x2="48" y2="13" />
-    <line x1="30" y1="11" x2="32" y2="13" />
-  </g>
-  <!-- Tilted 3D rooftop solar panel array -->
-  <polygon points="10,48 22,28 50,33 38,52" fill="url(#panel)" stroke="#d4f56a" stroke-width="2.5" stroke-linejoin="round" />
-  <g stroke="#d4f56a" stroke-opacity="0.7" stroke-width="1.6">
-    <line x1="16" y1="38" x2="44" y2="42.5" />
-    <line x1="31" y1="29.7" x2="19.5" y2="49.5" />
-    <line x1="40.5" y1="31.3" x2="29" y2="50.8" />
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)" stroke="#d4f56a" stroke-opacity="0.35" stroke-width="2" />
+  <g transform="translate(5 12) scale(0.32)">
+    <path
+      d="M52 79.2 C38 80.7 31 84.1 31 87.8 C31 93.2 47.6 97 68 97 C88.4 97 105 93.2 105 87.8 C105 84.1 98 80.7 84 79.2 C93.5 80.9 98.5 83.4 98.5 86.1 C98.5 89.8 84.9 92.6 68 92.6 C51.1 92.6 37.5 89.8 37.5 86.1 C37.5 83.4 42.5 80.9 52 79.2 Z"
+      fill="#f7f9f8"
+    />
+    <path
+      d="M21 89 L21 56 Q21 52.5 23.8 50.2 L65.2 17.6 Q68 15.4 70.8 17.8 L113.5 54.4 Q115.6 56.2 118.4 56.2 L147 56.2"
+      stroke="#ffffff"
+      stroke-width="11.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <rect x="15.25" y="83" width="11.5" height="6.5" rx="0.5" fill="#ffffff" />
+    <g fill="url(#panel)">
+      <path d="M77.5 16.5 L94.5 16.5 Q96 16.5 97 17.5 L103 22.8 Q103.8 23.5 102.6 23.5 L85.5 23.5 Q84 23.5 83 22.5 L77 17.2 Q76.4 16.5 77.5 16.5 Z" />
+      <path d="M98.5 16.5 L115.5 16.5 Q117 16.5 118 17.5 L124 22.8 Q124.8 23.5 123.6 23.5 L106.5 23.5 Q105 23.5 104 22.5 L98 17.2 Q97.4 16.5 98.5 16.5 Z" />
+      <path d="M87.8 26 L105.4 26 Q106.9 26 107.9 27 L114.2 32.6 Q115 33.4 113.7 33.4 L96 33.4 Q94.5 33.4 93.5 32.4 L87.2 26.8 Q86.6 26 87.8 26 Z" />
+      <path d="M109.2 26 L126.8 26 Q128.3 26 129.3 27 L135.6 32.6 Q136.4 33.4 135.1 33.4 L117.4 33.4 Q115.9 33.4 114.9 32.4 L108.6 26.8 Q108 26 109.2 26 Z" />
+      <path d="M98.4 35.8 L116.6 35.8 Q118.1 35.8 119.1 36.8 L125.6 42.6 Q126.4 43.4 125.1 43.4 L106.9 43.4 Q105.4 43.4 104.4 42.4 L97.9 36.6 Q97.3 35.8 98.4 35.8 Z" />
+      <path d="M120.2 35.8 L138.4 35.8 Q139.9 35.8 140.9 36.8 L147.4 42.6 Q148.2 43.4 146.9 43.4 L128.7 43.4 Q127.2 43.4 126.2 42.4 L119.7 36.6 Q119.1 35.8 120.2 35.8 Z" />
+    </g>
+    <path
+      fill-rule="evenodd"
+      clip-rule="evenodd"
+      d="M68 41 C57.2 41 48.5 49.6 48.5 60.2 C48.5 72.1 62.9 82.8 66.8 85.6 Q68 86.5 69.2 85.6 C73.1 82.8 87.5 72.1 87.5 60.2 C87.5 49.6 78.8 41 68 41 Z M68 51.8 C63.4 51.8 59.7 55.5 59.7 60.1 C59.7 64.7 63.4 68.4 68 68.4 C72.6 68.4 76.3 64.7 76.3 60.1 C76.3 55.5 72.6 51.8 68 51.8 Z"
+      fill="url(#pin)"
+    />
   </g>
 </svg>

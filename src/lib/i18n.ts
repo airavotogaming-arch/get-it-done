@@ -456,6 +456,16 @@ const en = {
   onboardingBillInputLabel: "Monthly electricity bill (₹)",
   onboardingBillPreviewTitle: "Instant estimate for this roof",
   onboardingPerMonth: "/mo",
+  aiRadarHeadline: "Groq AI analyzing {name}",
+  aiRadarSubtitle:
+    "Evaluating {area} m² roof geometry, 2025 Thane solar exposure, and your {bill}/mo MSEDCL bill for optimal panel sizing.",
+  aiRadarStages: [
+    "Scanning rooftop polygon & obstacles",
+    "Fetching 2025 Thane solar irradiance",
+    "Groq AI sizing optimal solar array",
+    "Preparing live 3D roof view",
+  ],
+  aiRadarSkip: "Open map",
   months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
 };
 
@@ -898,6 +908,16 @@ const mr: typeof en = {
   onboardingBillInputLabel: "मासिक वीज बिल (₹)",
   onboardingBillPreviewTitle: "या छताचा त्वरित अंदाज",
   onboardingPerMonth: "/महिना",
+  aiRadarHeadline: "Groq AI {name} चे विश्लेषण करत आहे",
+  aiRadarSubtitle:
+    "अचूक पॅनेल आकारासाठी {area} m² छताची रचना, २०२५ ठाणे सूर्यप्रकाश आणि तुमचे {bill}/महिना MSEDCL बिल तपासत आहे.",
+  aiRadarStages: [
+    "छताची आकृती व अडथळे स्कॅन करत आहे",
+    "२०२५ ठाणे सौर ऊर्जा डेटा घेत आहे",
+    "Groq AI अचूक पॅनेल संख्या मोजत आहे",
+    "थेट 3D छत दृश्य तयार करत आहे",
+  ],
+  aiRadarSkip: "नकाशा उघडा",
   months: ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"],
 };
 

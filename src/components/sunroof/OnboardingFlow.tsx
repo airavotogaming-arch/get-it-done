@@ -26,6 +26,7 @@ import {
   type BuildingType,
 } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
+import { BrandLogo } from "./BrandLogo";
 
 export interface OnboardingResult {
   propertyType: BuildingType;
@@ -659,31 +660,10 @@ export function OnboardingFlow({
 
       {/* Centered Single-Column Focal Flow */}
       <main className="relative z-10 mx-auto flex w-full max-w-[490px] flex-1 flex-col justify-center px-4 py-8 sm:px-6">
-        {/* Minimalist SunRoof Thane Mark */}
+        {/* SunRoof Thane Brand Mark */}
         <div className="mb-5 flex flex-col items-center">
-          <div className="mb-3 grid size-11 place-items-center border border-[#d4f56a]/30 bg-[#0d100c]">
-            <svg
-              aria-hidden="true"
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              className="text-[#d4f56a]"
-            >
-              <path
-                d="M12 3v3M12 18v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M3 12h3M18 12h3"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="square"
-              />
-              <path
-                d="M6.5 16.5L12 11l5.5 5.5"
-                stroke="#ffffff"
-                strokeWidth="2"
-                strokeLinecap="square"
-              />
-              <rect x="10.25" y="7.75" width="3.5" height="3.5" fill="currentColor" />
-            </svg>
+          <div className="mb-3 grid h-14 w-20 place-items-center border border-[#d4f56a]/30 bg-[#0d100c] px-2.5">
+            <BrandLogo className="h-9 w-auto" />
           </div>
           <span className="text-[11px] font-semibold tracking-[0.2em] text-[#d4f56a] uppercase">
             {t.onboardingKicker}

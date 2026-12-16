@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Compass, Cpu, Radio, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { fmt, fmtInrCompact, type Lang, type Strings } from "@/lib/i18n";
 import type { Building } from "@/lib/solar";
-import type { Strings } from "@/lib/i18n";
 
 export type FlightPhase = "ascend" | "transit" | "lock";
 
@@ -177,6 +177,329 @@ export function AiThinkingCard({
       </div>
       <div className="h-1 w-full overflow-hidden rounded-full bg-primary/15">
         <div className="sr-ai-shimmer h-full w-2/3 rounded-full bg-primary/70" />
+      </div>
+    </div>
+  );
+}
+
+interface RadarDot {
+  x: number;
+  y: number;
+  angle: number;
+  normR: number;
+  baseAlpha: number;
+  isNode: boolean;
+}
+
+function buildRadarDots(size: number): RadarDot[] {
+  const cx = size / 2;
+  const cy = size / 2;
+  const outerR = size * 0.45;
+  const step = 7;
+  const dots: RadarDot[] = [];
+
+  const nodeTargets = [
+    { a: -2.25, r: 0.68 },
+    { a: -0.62, r: 0.56 },
+    { a: 0.88, r: 0.72 },
+    { a: 2.38, r: 0.61 },
+  ];
+
+  for (let py = step; py < size; py += step) {
+    for (let px = step; px < size; px += step) {
+      const dx = px - cx;
+      const dy = py - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 38 || dist > outerR) continue;
+
+      const u = dx / outerR;
+      const v = dy / outerR;
+
+      // Multi-octave topographic / rooftop cluster silhouette across the radar disc
+      const n1 = Math.sin(u * 4.4 + 0.6) * Math.cos(v * 3.8 - 0.4);
+      const n2 = Math.sin((u + v) * 6.5 - 1.1) * Math.cos((u - v) * 5.2 + 0.7);
+      const ridge = n1 * 0.62 + n2 * 0.38;
+      if (ridge < -0.14) continue;
+
+      const normR = dist / outerR;
+      const edgeFade = Math.max(0, 1 - Math.pow(normR, 2.2));
+      const baseAlpha = Math.min(0.46, (0.12 + (ridge + 0.14) * 0.38) * edgeFade);
+      if (baseAlpha < 0.04) continue;
+
+      const angle = Math.atan2(dy, dx);
+      dots.push({
+        x: px,
+        y: py,
+        angle,
+        normR,
+        baseAlpha,
+        isNode: false,
+      });
+    }
+  }
+
+  for (const nt of nodeTargets) {
+    dots.push({
+      x: cx + Math.cos(nt.a) * outerR * nt.r,
+      y: cy + Math.sin(nt.a) * outerR * nt.r,
+      angle: nt.a,
+      normR: nt.r,
+      baseAlpha: 0.65,
+      isNode: true,
+    });
+  }
+
+  return dots;
+}
+
+function positiveAngleDiff(beam: number, target: number): number {
+  const twoPi = Math.PI * 2;
+  return (((beam - target) % twoPi) + twoPi) % twoPi;
+}
+
+export function AiRadarTransition({
+  building,
+  monthlyBillInr,
+  lang,
+  t,
+  fading = false,
+  onSkip,
+}: {
+  building: Building;
+  monthlyBillInr: number;
+  lang: Lang;
+  t: Strings;
+  fading?: boolean;
+  onSkip: () => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [stageIdx, setStageIdx] = useState(0);
+  const stages = t.aiRadarStages;
+  const canvasLogicalSize = 328;
+  const dots = useMemo(() => buildRadarDots(canvasLogicalSize), []);
+
+  useEffect(() => {
+    setStageIdx(0);
+    if (stages.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setStageIdx((cur) => (cur + 1) % stages.length);
+    }, 720);
+    return () => window.clearInterval(timer);
+  }, [building.id, stages.length]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const size = canvasLogicalSize;
+    canvas.width = size * dpr;
+    canvas.height = size * dpr;
+
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const cx = size / 2;
+    const cy = size / 2;
+    const outerR = size * 0.45;
+    const innerR = 34;
+    const trailSpan = Math.PI * 0.42; // ~75deg clockwise trailing wake
+    const speedRadPerSec = (Math.PI * 2) / 4.4;
+    const startAngle = -Math.PI / 2;
+    let rafId = 0;
+    let t0 = performance.now();
+
+    const drawFrame = (now: number) => {
+      const elapsedSec = reduceMotion ? 0 : (now - t0) / 1000;
+      const beamAngle = startAngle + elapsedSec * speedRadPerSec;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, size, size);
+
+      // Soft ambient lime aura near upper-center of the radar disc
+      const ambient = ctx.createRadialGradient(cx, cy, innerR * 0.5, cx, cy, outerR);
+      ambient.addColorStop(0, "rgba(212, 245, 106, 0.08)");
+      ambient.addColorStop(0.55, "rgba(212, 245, 106, 0.025)");
+      ambient.addColorStop(1, "rgba(8, 9, 9, 0)");
+      ctx.fillStyle = ambient;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dotted urban/topography field illuminated by the passing lime laser wake
+      for (let i = 0; i < dots.length; i++) {
+        const dot = dots[i]!;
+        const diff = positiveAngleDiff(beamAngle, dot.angle);
+        const wake = diff < trailSpan ? 1 - diff / trailSpan : 0;
+        const wakeBoost = wake * wake;
+
+        if (dot.isNode) {
+          const alpha = Math.min(1, 0.32 + wakeBoost * 0.68);
+          ctx.fillStyle = `rgba(212, 245, 106, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(dot.x, dot.y, 2.3 + wakeBoost * 1.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (wakeBoost > 0.08) {
+            ctx.strokeStyle = `rgba(212, 245, 106, ${(wakeBoost * 0.48).toFixed(3)})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(dot.x, dot.y, 4 + (1 - wake) * 9, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          continue;
+        }
+
+        const limeMix = wakeBoost;
+        const r = Math.round(145 + (212 - 145) * limeMix);
+        const g = Math.round(155 + (245 - 155) * limeMix);
+        const b = Math.round(148 + (106 - 148) * limeMix);
+        const alpha = Math.min(0.92, dot.baseAlpha + wakeBoost * 0.56);
+        ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, 1.35 + wakeBoost * 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Concentric crisp 1px circular radar rings
+      const rings = [0.43, 0.71, 1.0];
+      for (let i = 0; i < rings.length; i++) {
+        const ringR = outerR * rings[i]!;
+        ctx.strokeStyle = i === 2 ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.065)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Conical rotating sweep wedge trailing counter-clockwise behind leading laser line
+      const wedgeSlices = 22;
+      for (let s = 0; s < wedgeSlices; s++) {
+        const t0Slice = s / wedgeSlices;
+        const t1Slice = (s + 1) / wedgeSlices;
+        const aEnd = beamAngle - t0Slice * trailSpan;
+        const aStart = beamAngle - t1Slice * trailSpan;
+        const sliceAlpha = Math.pow(1 - t0Slice, 1.8) * 0.16;
+        const radialGrad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+        radialGrad.addColorStop(0, `rgba(212, 245, 106, ${(sliceAlpha * 1.15).toFixed(3)})`);
+        radialGrad.addColorStop(0.75, `rgba(212, 245, 106, ${(sliceAlpha * 0.65).toFixed(3)})`);
+        radialGrad.addColorStop(1, "rgba(212, 245, 106, 0)");
+
+        ctx.fillStyle = radialGrad;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(aStart) * innerR, cy + Math.sin(aStart) * innerR);
+        ctx.arc(cx, cy, outerR, aStart, aEnd);
+        ctx.arc(cx, cy, innerR, aEnd, aStart, true);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Crisp leading electric-lime laser ray
+      const rayEndX = cx + Math.cos(beamAngle) * outerR;
+      const rayEndY = cy + Math.sin(beamAngle) * outerR;
+      const rayStartX = cx + Math.cos(beamAngle) * innerR;
+      const rayStartY = cy + Math.sin(beamAngle) * innerR;
+      const rayGrad = ctx.createLinearGradient(rayStartX, rayStartY, rayEndX, rayEndY);
+      rayGrad.addColorStop(0, "rgba(212, 245, 106, 0.95)");
+      rayGrad.addColorStop(0.65, "rgba(212, 245, 106, 0.72)");
+      rayGrad.addColorStop(1, "rgba(212, 245, 106, 0.06)");
+
+      ctx.strokeStyle = rayGrad;
+      ctx.lineWidth = 1.6;
+      ctx.shadowColor = "rgba(212, 245, 106, 0.65)";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.moveTo(rayStartX, rayStartY);
+      ctx.lineTo(rayEndX, rayEndY);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+
+      ctx.restore();
+      if (!reduceMotion) {
+        rafId = window.requestAnimationFrame(drawFrame);
+      }
+    };
+
+    t0 = performance.now();
+    rafId = window.requestAnimationFrame(drawFrame);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [dots]);
+
+  const currentStage = stages[stageIdx] ?? stages[0] ?? "";
+  const headline = t.aiRadarHeadline.replace("{name}", building.name);
+  const subtitle = t.aiRadarSubtitle
+    .replace("{area}", fmt(building.footprint))
+    .replace("{bill}", fmtInrCompact(monthlyBillInr, lang));
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label={headline}
+      className={cn(
+        "fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#080909]/96 px-6 backdrop-blur-md transition-opacity duration-500",
+        fading ? "pointer-events-none opacity-0" : "opacity-100",
+      )}
+    >
+      {/* Subtle bottom/center radial vignette glow matching obsidian dark UI */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_42%,rgba(212,245,106,0.065),transparent_56%)]"
+      />
+
+      <div className="relative flex w-full max-w-lg flex-col items-center">
+        {/* Circular Radar Disc + Center Geometric Groq AI Emblem */}
+        <div className="relative grid size-[296px] place-items-center sm:size-[328px]">
+          <canvas ref={canvasRef} aria-hidden="true" className="size-full select-none" />
+
+          {/* Centered Dark Hub with Geometric 6-Petal Electric Lime AI Star */}
+          <div className="absolute left-1/2 top-1/2 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/15 bg-[#101211] shadow-[0_0_30px_rgba(212,245,106,0.16),inset_0_1px_0_rgba(255,255,255,0.09)]">
+            <svg
+              viewBox="0 0 36 36"
+              fill="none"
+              aria-hidden="true"
+              className="size-8 text-[#d4f56a]"
+            >
+              {[0, 60, 120, 180, 240, 300].map((deg) => (
+                <path
+                  key={deg}
+                  d="M18 4.2 L20.1 13.6 L18 15.8 L15.9 13.6 Z"
+                  fill="currentColor"
+                  transform={`rotate(${deg} 18 18)`}
+                />
+              ))}
+            </svg>
+          </div>
+        </div>
+
+        {/* Sleek Dark Glass Live Status Capsule */}
+        <div className="-mt-6 relative z-10 inline-flex max-w-full items-center gap-2.5 rounded-full border border-white/14 bg-[#111312]/95 px-4 py-2 shadow-[0_14px_34px_rgba(0,0,0,0.85)]">
+          <span
+            aria-hidden="true"
+            className="size-4 shrink-0 rounded-full border-[1.75px] border-white/12 border-t-[#d4f56a] animate-spin motion-reduce:animate-none"
+          />
+          <span className="truncate text-xs font-medium text-neutral-100 sm:text-sm">
+            {currentStage}
+          </span>
+        </div>
+
+        {/* Centered Headline + Two-Line Description */}
+        <h2 className="mt-5 max-w-md text-center text-xl font-bold tracking-tight text-white sm:text-2xl">
+          {headline}
+        </h2>
+        <p className="mt-2 max-w-md text-center text-xs leading-relaxed text-neutral-400 tabular-nums sm:text-sm">
+          {subtitle}
+        </p>
+
+        {/* Quiet User Escape Control */}
+        <button
+          type="button"
+          onClick={onSkip}
+          className="mt-6 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-neutral-400 transition-colors hover:border-[#d4f56a]/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+        >
+          {t.aiRadarSkip}
+        </button>
       </div>
     </div>
   );

@@ -56,6 +56,7 @@ import {
 } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import MapView, { type MapController } from "./MapView";
+import { AiRadarTransition } from "./LoadingHud";
 import { OnboardingFlow, type OnboardingResult } from "./OnboardingFlow";
 import { SidebarNav } from "./SidebarNav";
 import { SolarAdvisor } from "./SolarAdvisor";
@@ -149,6 +150,13 @@ function DashboardContent() {
       return false;
     }
   });
+  const [radarTransition, setRadarTransition] = useState<{
+    building: Building;
+    monthlyBillInr: number;
+  } | null>(null);
+  const [radarFading, setRadarFading] = useState(false);
+  const radarRunSeq = useRef(0);
+  const radarTimersRef = useRef<number[]>([]);
   const placesLib = useMapsLibrary("places");
   const clientPlacesBlockedRef = useRef(false);
   const map = useRef<MapController | null>(null);
@@ -537,6 +545,30 @@ function DashboardContent() {
     void runSolarSources(target);
   };
 
+  const clearRadarTimers = useCallback(() => {
+    for (const id of radarTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    radarTimersRef.current = [];
+  }, []);
+
+  useEffect(() => clearRadarTimers, [clearRadarTimers]);
+
+  const finishRadarTransition = useCallback(
+    (seq?: number) => {
+      if (seq !== undefined && radarRunSeq.current !== seq) return;
+      clearRadarTimers();
+      setRadarFading(true);
+      const fadeId = window.setTimeout(() => {
+        if (seq !== undefined && radarRunSeq.current !== seq) return;
+        setRadarTransition(null);
+        setRadarFading(false);
+      }, 480);
+      radarTimersRef.current.push(fadeId);
+    },
+    [clearRadarTimers],
+  );
+
   const handleOnboardingComplete = useCallback(
     ({ propertyType, building, monthlyBillInr }: OnboardingResult) => {
       try {
@@ -558,6 +590,7 @@ function DashboardContent() {
         cfg,
       );
       autoSizedRef.current.add(building.id);
+      fetchedSourcesRef.current.add(building.id);
       patchInputs(
         building.id,
         {
@@ -572,9 +605,74 @@ function DashboardContent() {
       setStep(0);
       setMobileView("card");
       setShowOnboarding(false);
-      void runSolarSources(building);
+
+      clearRadarTimers();
+      const seq = ++radarRunSeq.current;
+      setRadarFading(false);
+      setRadarTransition({ building, monthlyBillInr });
+
+      const currentRes = calc(
+        building,
+        { ...baseInp, bill: monthlyBillInr, panels: scenario.recommendedPanels },
+        cfg,
+      );
+      const roofFitGeom = fitPanelsOnRoof(building, 1800, 65);
+      const geomCeiling = Math.max(currentRes.maxPanels, roofFitGeom.maxFitCount);
+
+      const sizingPromise = fetchSolarSizing({
+        buildingId: building.id,
+        buildingName: building.name,
+        locality: lang === "mr" ? building.localityMr : building.locality,
+        lat: building.lat,
+        lng: building.lng,
+        buildingType: building.type,
+        levels: Math.max(1, building.levels ?? 3),
+        footprintM2: building.footprint,
+        polygonVertices: building.polygon?.length ?? 4,
+        roofAxisDeg: roofFitGeom.roofAxisDeg,
+        physicalMaxPanels: geomCeiling,
+        panelWatt: currentRes.panelWatt,
+        tariffInrPerKwh: currentRes.tariff,
+        baselineMonthlyBillInr: monthlyBillInr,
+        lang,
+      })
+        .then((result) => {
+          saveSizing(building.id, result);
+        })
+        .catch(() => {
+          // Deterministic onboarding estimate remains intact if offline/unconfigured
+        });
+
+      const sourcesPromise = runSolarSources(building);
+      const minShowcasePromise = new Promise<void>((resolve) => {
+        const id = window.setTimeout(resolve, 2400);
+        radarTimersRef.current.push(id);
+      });
+      const maxCapTimer = window.setTimeout(() => {
+        finishRadarTransition(seq);
+      }, 4400);
+      radarTimersRef.current.push(maxCapTimer);
+
+      void Promise.all([
+        minShowcasePromise,
+        Promise.allSettled([sizingPromise, sourcesPromise]),
+      ]).then(() => {
+        finishRadarTransition(seq);
+      });
     },
-    [addBuildings, cfg, markAnalyzed, patchInputs, runSolarSources, setSelectedId, setTypes],
+    [
+      addBuildings,
+      cfg,
+      clearRadarTimers,
+      finishRadarTransition,
+      lang,
+      markAnalyzed,
+      patchInputs,
+      runSolarSources,
+      saveSizing,
+      setSelectedId,
+      setTypes,
+    ],
   );
 
   const handleOnboardingSkip = useCallback(() => {
@@ -611,6 +709,16 @@ function DashboardContent() {
           onComplete={handleOnboardingComplete}
           onSkip={handleOnboardingSkip}
           searchPlaces={searchGoogleThanePlaces}
+        />
+      )}
+      {radarTransition && (
+        <AiRadarTransition
+          building={radarTransition.building}
+          monthlyBillInr={radarTransition.monthlyBillInr}
+          lang={lang}
+          t={t}
+          fading={radarFading}
+          onSkip={() => finishRadarTransition()}
         />
       )}
       <SidebarNav onDashboardClick={() => setStep(0)} />
