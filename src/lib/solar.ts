@@ -1444,6 +1444,58 @@ export function estimateBillScenario(
   };
 }
 
+const BILL_PRESETS_BY_TYPE: Record<BuildingType, readonly number[]> = {
+  residential: [2500, 5000, 9000, 15000],
+  society: [15000, 35000, 75000, 120000],
+  commercial: [25000, 75000, 150000, 300000],
+};
+
+export function defaultBillForType(type: BuildingType): number {
+  return BILL_PRESETS_BY_TYPE[type][1] ?? 5000;
+}
+
+export function billPresetsForType(type: BuildingType, baselineBill?: number): number[] {
+  const base = BILL_PRESETS_BY_TYPE[type];
+  if (baselineBill && Number.isFinite(baselineBill) && baselineBill >= 500) {
+    return Array.from(new Set([Math.round(baselineBill), ...base])).slice(0, 4);
+  }
+  return [...base];
+}
+
+const PIN_FOOTPRINT_BY_TYPE: Record<BuildingType, { footprint: number; levels: number }> = {
+  residential: { footprint: 140, levels: 2 },
+  society: { footprint: 340, levels: 7 },
+  commercial: { footprint: 480, levels: 4 },
+};
+
+export function createPinnedThaneBuilding(params: {
+  lat: number;
+  lng: number;
+  name: string;
+  address: string;
+  locality?: string;
+  type: BuildingType;
+}): Building {
+  const spec = PIN_FOOTPRINT_BY_TYPE[params.type];
+  const loc = params.locality?.trim() || "Thane";
+  const slug = `${params.lat.toFixed(5)}-${params.lng.toFixed(5)}`.replaceAll(".", "");
+  return {
+    id: `pin-${slug}`,
+    name: params.name.trim() || "Thane Roof Pin",
+    locality: loc,
+    localityMr: loc,
+    address: params.address.trim() || "Thane, Maharashtra",
+    lat: +params.lat.toFixed(6),
+    lng: +params.lng.toFixed(6),
+    type: params.type,
+    footprint: spec.footprint,
+    suitability: estimateSuitability(spec.footprint, 4),
+    bill: estimateBaselineBill(params.type, spec.footprint, spec.levels),
+    levels: spec.levels,
+    isLiveOsm: true,
+  };
+}
+
 export type SolarSourceStatus = "measured" | "modelled" | "unavailable";
 
 export interface SolarProviderEntry {

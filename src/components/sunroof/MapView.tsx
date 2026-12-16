@@ -176,23 +176,121 @@ function markerContent(
   return container;
 }
 
+const GOOGLE_MAPS_MAP_ID = (import.meta.env["VITE_GOOGLE_MAPS_MAP_ID"] ?? "").trim();
+
+interface MapPinHandle {
+  attach: (m: google.maps.Map | null) => void;
+}
+
+function createOverlayPin(opts: {
+  lat: number;
+  lng: number;
+  title: string;
+  content: HTMLElement;
+  zIndex: number;
+  onClick: () => void;
+}): MapPinHandle {
+  let wrapper: HTMLButtonElement | null = null;
+
+  class HtmlPinOverlay extends google.maps.OverlayView {
+    override onAdd() {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.title = opts.title;
+      btn.setAttribute("aria-label", opts.title);
+      btn.style.position = "absolute";
+      btn.style.transform = "translate(-50%, -50%)";
+      btn.style.background = "transparent";
+      btn.style.border = "0";
+      btn.style.padding = "0";
+      btn.style.margin = "0";
+      btn.style.cursor = "pointer";
+      btn.style.zIndex = String(opts.zIndex);
+      btn.append(opts.content);
+      btn.addEventListener("mousedown", (ev) => ev.stopPropagation());
+      btn.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        opts.onClick();
+      });
+      wrapper = btn;
+      this.getPanes()?.overlayMouseTarget.append(btn);
+    }
+
+    override draw() {
+      if (!wrapper) return;
+      const proj = this.getProjection();
+      if (!proj) return;
+      const point = proj.fromLatLngToDivPixel(new google.maps.LatLng(opts.lat, opts.lng));
+      if (!point) return;
+      wrapper.style.left = `${point.x}px`;
+      wrapper.style.top = `${point.y}px`;
+    }
+
+    override onRemove() {
+      wrapper?.remove();
+      wrapper = null;
+    }
+  }
+
+  const overlay = new HtmlPinOverlay();
+  return {
+    attach: (m) => overlay.setMap(m),
+  };
+}
+
+function createPinHandle(
+  map: google.maps.Map,
+  opts: {
+    lat: number;
+    lng: number;
+    title: string;
+    content: HTMLElement;
+    zIndex: number;
+    onClick: () => void;
+  },
+): MapPinHandle {
+  const canUseAdvanced =
+    Boolean(GOOGLE_MAPS_MAP_ID) &&
+    Boolean(map.get("mapId")) &&
+    typeof google.maps.marker?.AdvancedMarkerElement === "function";
+
+  if (canUseAdvanced) {
+    const marker = new google.maps.marker.AdvancedMarkerElement({
+      position: { lat: opts.lat, lng: opts.lng },
+      title: opts.title,
+      content: opts.content,
+      anchorLeft: "-50%",
+      anchorTop: "-50%",
+      zIndex: opts.zIndex,
+    });
+    marker.addEventListener("gmp-click", opts.onClick);
+    return {
+      attach: (m) => {
+        marker.map = m;
+      },
+    };
+  }
+
+  return createOverlayPin(opts);
+}
+
 function createGoogleMarker(
+  map: google.maps.Map,
   building: Building,
   selected: boolean,
   done: boolean,
   onSelect: (id: string) => void,
   selectedPanelCount?: number,
-) {
-  const marker = new google.maps.marker.AdvancedMarkerElement({
-    position: { lat: building.lat, lng: building.lng },
+): MapPinHandle {
+  return createPinHandle(map, {
+    lat: building.lat,
+    lng: building.lng,
     title: building.name,
     content: markerContent(building, selected, done, selectedPanelCount),
-    anchorLeft: "-50%",
-    anchorTop: "-50%",
     zIndex: selected ? 1000 : done ? 200 : 100,
+    onClick: () => onSelect(building.id),
   });
-  marker.addEventListener("gmp-click", () => onSelect(building.id));
-  return marker;
 }
 
 interface OverlayGeometrySnapshot {
@@ -540,6 +638,7 @@ function GoogleMapLayers({
         building,
         selected: building.id === selectedId,
         marker: createGoogleMarker(
+          map,
           building,
           building.id === selectedId,
           analyzed.has(building.id),
@@ -547,10 +646,10 @@ function GoogleMapLayers({
           building.id === selectedId ? selectedPanelCount : undefined,
         ),
       }));
-    const clusterMarkers: google.maps.marker.AdvancedMarkerElement[] = [];
+    const clusterMarkers: MapPinHandle[] = [];
 
     const updateClusters = () => {
-      for (const cluster of clusterMarkers) cluster.map = null;
+      for (const cluster of clusterMarkers) cluster.attach(null);
       clusterMarkers.length = 0;
       const zoom = map.getZoom() ?? 18;
       const remaining = markers.filter(({ selected }) => !selected);
@@ -571,38 +670,37 @@ function GoogleMapLayers({
         }
 
         if (group.length === 1) {
-          group[0]!.marker.map = map;
+          group[0]!.marker.attach(map);
           continue;
         }
 
-        for (const item of group) item.marker.map = null;
+        for (const item of group) item.marker.attach(null);
         const lat = group.reduce((sum, item) => sum + item.building.lat, 0) / group.length;
         const lng = group.reduce((sum, item) => sum + item.building.lng, 0) / group.length;
         const content = document.createElement("div");
         content.className = "sr-cluster-icon";
         content.innerHTML = `<span>${group.length}</span>`;
-        const cluster = new google.maps.marker.AdvancedMarkerElement({
-          position: { lat, lng },
+        const cluster = createPinHandle(map, {
+          lat,
+          lng,
           content,
-          anchorLeft: "-50%",
-          anchorTop: "-50%",
           zIndex: 900,
           title: `${group.length} buildings`,
+          onClick: () => {
+            map.moveCamera({
+              center: { lat, lng },
+              zoom: Math.min(18, (map.getZoom() ?? 14) + 2),
+              tilt: cameraRef.current.is3d ? 45 : 0,
+              heading: cameraRef.current.heading,
+            });
+          },
         });
-        cluster.addEventListener("gmp-click", () => {
-          map.moveCamera({
-            center: { lat, lng },
-            zoom: Math.min(18, (map.getZoom() ?? 14) + 2),
-            tilt: cameraRef.current.is3d ? 45 : 0,
-            heading: cameraRef.current.heading,
-          });
-        });
-        cluster.map = map;
+        cluster.attach(map);
         clusterMarkers.push(cluster);
       }
 
       for (const item of markers) {
-        if (item.selected) item.marker.map = map;
+        if (item.selected) item.marker.attach(map);
       }
     };
 
@@ -611,8 +709,8 @@ function GoogleMapLayers({
 
     return () => {
       zoomListener.remove();
-      for (const cluster of clusterMarkers) cluster.map = null;
-      for (const item of markers) item.marker.map = null;
+      for (const cluster of clusterMarkers) cluster.attach(null);
+      for (const item of markers) item.marker.attach(null);
     };
   }, [map, buildings, analyzed, selectedId, selectedPanelCount]);
 
@@ -1243,7 +1341,8 @@ export default function MapView({
   return (
     <div className="sr-google-map relative h-full w-full" aria-label="3D Building solar map">
       <GoogleMap
-        mapId="DEMO_MAP_ID"
+        {...(GOOGLE_MAPS_MAP_ID ? { mapId: GOOGLE_MAPS_MAP_ID } : {})}
+        internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
         defaultCenter={THANE_CENTER}
         defaultZoom={19}
         defaultTilt={45}

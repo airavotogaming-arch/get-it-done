@@ -64,6 +64,16 @@ type Props = {
   buttonClassName?: string | undefined;
 };
 
+function bearingDegrees(fromLat: number, fromLng: number, toLat: number, toLng: number): number {
+  const toRad = Math.PI / 180;
+  const lat1 = fromLat * toRad;
+  const lat2 = toLat * toRad;
+  const dLng = (toLng - fromLng) * toRad;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
 function StreetViewPanoramaLayer({
   lat,
   lng,
@@ -85,6 +95,7 @@ function StreetViewPanoramaLayer({
       .getPanorama({
         location: { lat, lng },
         radius: 400,
+        preference: google.maps.StreetViewPreference.NEAREST,
         source: google.maps.StreetViewSource.OUTDOOR,
       })
       .then(({ data }) => {
@@ -94,8 +105,11 @@ function StreetViewPanoramaLayer({
           onStatus("unavailable");
           return;
         }
+        const panoLoc = data.location?.latLng;
+        const heading = panoLoc ? bearingDegrees(panoLoc.lat(), panoLoc.lng(), lat, lng) : 0;
         panorama.setPano(panoId);
-        panorama.setPov({ heading: 0, pitch: 5 });
+        panorama.setPov({ heading, pitch: 12 });
+        panorama.setZoom(0);
         panorama.setVisible(true);
         onStatus("ready");
       })
@@ -205,7 +219,6 @@ function BuildingPhotoPreview({
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-border bg-muted">
       <GoogleMap
-        mapId="DEMO_MAP_ID"
         internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
         defaultCenter={{ lat: building.lat, lng: building.lng }}
         defaultZoom={mode === "satellite" ? 20 : 17}
@@ -255,6 +268,8 @@ type PlacePhotoItem = {
   authorAttributions: { displayName: string; uri?: string }[];
 };
 
+let clientPlacesPhotosBlocked = false;
+
 function PlacePhotosGallery({
   building,
   open,
@@ -267,6 +282,7 @@ function PlacePhotosGallery({
   satelliteLabel,
   onSwitchToStreetView,
   onSwitchToSatellite,
+  onAutoFallbackToStreetView,
 }: {
   building: Building;
   open: boolean;
@@ -279,6 +295,7 @@ function PlacePhotosGallery({
   satelliteLabel: string;
   onSwitchToStreetView: () => void;
   onSwitchToSatellite: () => void;
+  onAutoFallbackToStreetView?: () => void;
 }) {
   const placesLib = useMapsLibrary("places");
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "permission_denied">(
@@ -288,6 +305,8 @@ function PlacePhotosGallery({
   const [activeIdx, setActiveIdx] = useState(0);
   const [googleMapsUri, setGoogleMapsUri] = useState<string | null>(null);
   const attemptedKeyRef = useRef<string>("");
+  const autoFallbackRef = useRef(onAutoFallbackToStreetView);
+  autoFallbackRef.current = onAutoFallbackToStreetView;
 
   const buildingId = building.id;
   const buildingName = building.name;
@@ -315,8 +334,8 @@ function PlacePhotosGallery({
     setActiveIdx(0);
 
     const loadPlacePhotos = async () => {
-      // 1. Prefer modern Places JS SDK Place.searchByText when Places library is loaded
-      if (placesLib?.Place?.searchByText) {
+      // 1. Prefer modern Places JS SDK Place.searchByText when Places library is loaded & allowed
+      if (!clientPlacesPhotosBlocked && placesLib?.Place?.searchByText) {
         try {
           const { places } = await placesLib.Place.searchByText({
             textQuery: `${buildingName}, ${locality}, Thane`,
@@ -350,7 +369,8 @@ function PlacePhotosGallery({
             }
           }
         } catch {
-          // Fall through once to server proxy if client key or referrer blocks Places JS
+          // Fall through once to free server proxy if client key or referrer blocks Places JS
+          clientPlacesPhotosBlocked = true;
         }
       }
 
@@ -373,11 +393,16 @@ function PlacePhotosGallery({
           setStatus("ready");
         } else if (data.status === "permission_denied") {
           setStatus("permission_denied");
+          autoFallbackRef.current?.();
         } else {
           setStatus("empty");
+          autoFallbackRef.current?.();
         }
       } catch {
-        if (!cancelled) setStatus("empty");
+        if (!cancelled) {
+          setStatus("empty");
+          autoFallbackRef.current?.();
+        }
       }
     };
 
@@ -523,6 +548,7 @@ export function BuildingPhotoDialog({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
+  const didAutoFallbackRef = useRef(false);
   return (
     <>
       <Button
@@ -530,6 +556,7 @@ export function BuildingPhotoDialog({
         size="sm"
         className={buttonClassName}
         onClick={() => {
+          didAutoFallbackRef.current = false;
           setIndex(0);
           setOpen(true);
         }}
@@ -585,6 +612,11 @@ export function BuildingPhotoDialog({
               satelliteLabel={satelliteLabel}
               onSwitchToStreetView={() => setIndex(1)}
               onSwitchToSatellite={() => setIndex(2)}
+              onAutoFallbackToStreetView={() => {
+                if (didAutoFallbackRef.current) return;
+                didAutoFallbackRef.current = true;
+                setIndex(1);
+              }}
             />
           ) : (
             <BuildingPhotoPreview

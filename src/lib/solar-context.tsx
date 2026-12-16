@@ -55,7 +55,7 @@ interface SolarContextValue {
   markAnalyzed: (id: string) => void;
   inputs: Record<string, Inputs>;
   inputsFor: (b: Building) => Inputs;
-  patchInputs: (id: string, patch: Partial<Inputs>) => void;
+  patchInputs: (id: string, patch: Partial<Inputs>, fallbackBuilding?: Building) => void;
   resetAllInputs: () => void;
   totalMwh: number;
   avgKwh: number;
@@ -194,8 +194,8 @@ export function SolarProvider({ children }: { children: ReactNode }) {
   );
 
   const patchInputs = useCallback(
-    (id: string, patch: Partial<Inputs>) => {
-      const b = buildings.find((x) => x.id === id);
+    (id: string, patch: Partial<Inputs>, fallbackBuilding?: Building) => {
+      const b = buildings.find((x) => x.id === id) ?? fallbackBuilding;
       if (!b) return;
       setInputs((prev) => {
         const current = prev[id] ?? defaultInputs(b, cfg);

@@ -29,6 +29,7 @@ import {
   Scan,
   ScanSearch,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Sun,
   TrendingUp,
@@ -45,6 +46,8 @@ import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings
 import {
   THANE_BOUNDS,
   calc,
+  defaultInputs,
+  estimateBillScenario,
   fitPanelsOnRoof,
   isInsideThaneCity,
   PANEL_WATT_OPTIONS,
@@ -53,6 +56,7 @@ import {
 } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import MapView, { type MapController } from "./MapView";
+import { OnboardingFlow, type OnboardingResult } from "./OnboardingFlow";
 import { SidebarNav } from "./SidebarNav";
 import { SolarAdvisor } from "./SolarAdvisor";
 import { CountUp } from "./bits";
@@ -65,6 +69,8 @@ import {
   InstallerQuoteForm,
   PanelLayoutPreview,
 } from "./Part2Tools";
+
+const ONBOARDING_STORAGE_KEY = "sunroof-thane-onboarded-v1";
 
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
 const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
@@ -131,12 +137,20 @@ function DashboardContent() {
   const [googleResults, setGoogleResults] = useState<
     Array<{ id: string; name: string; address: string; lat: number; lng: number }>
   >([]);
-  const [googleSearchDenied, setGoogleSearchDenied] = useState(false);
   const [searchingOsm, setSearchingOsm] = useState(false);
   const [loadingArea, setLoadingArea] = useState(false);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<"map" | "card">("map");
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return !window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
+    } catch {
+      return false;
+    }
+  });
   const placesLib = useMapsLibrary("places");
+  const clientPlacesBlockedRef = useRef(false);
   const map = useRef<MapController | null>(null);
   const searchSeq = useRef(0);
 
@@ -288,10 +302,9 @@ function DashboardContent() {
     async (
       q: string,
     ): Promise<Array<{ id: string; name: string; address: string; lat: number; lng: number }>> => {
-      if (googleSearchDenied) return [];
       const textQuery = /\bthane\b/i.test(q) ? q : `${q}, Thane`;
 
-      if (placesLib?.Place?.searchByText) {
+      if (!clientPlacesBlockedRef.current && placesLib?.Place?.searchByText) {
         try {
           const { places } = await placesLib.Place.searchByText({
             textQuery,
@@ -325,7 +338,8 @@ function DashboardContent() {
           }
           if (out.length > 0) return out.slice(0, 6);
         } catch {
-          // Fall through once to server proxy
+          // Latch client Places JS skip for this session and fall through to free server search
+          clientPlacesBlockedRef.current = true;
         }
       }
 
@@ -339,10 +353,6 @@ function DashboardContent() {
           status?: "ready" | "permission_denied" | "error";
           places?: Array<{ id: string; name: string; address: string; lat: number; lng: number }>;
         };
-        if (data.status === "permission_denied") {
-          setGoogleSearchDenied(true);
-          return [];
-        }
         return (data.places ?? [])
           .filter((p) => isInsideThaneCity(p.lat, p.lng, p.address))
           .slice(0, 6);
@@ -350,7 +360,7 @@ function DashboardContent() {
         return [];
       }
     },
-    [googleSearchDenied, placesLib],
+    [placesLib],
   );
 
   const selectGooglePlace = useCallback(
@@ -527,6 +537,55 @@ function DashboardContent() {
     void runSolarSources(target);
   };
 
+  const handleOnboardingComplete = useCallback(
+    ({ propertyType, building, monthlyBillInr }: OnboardingResult) => {
+      try {
+        window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
+      } catch {
+        // Ignore storage restrictions
+      }
+      addBuildings([building]);
+      setTypes((prev) => new Set(prev).add(building.type).add(propertyType));
+      setSelectedId(building.id);
+      setMapNotice(null);
+      map.current?.flyTo(building.lat, building.lng, 19);
+
+      const baseInp = defaultInputs(building, cfg);
+      const scenario = estimateBillScenario(
+        building,
+        monthlyBillInr,
+        { ...baseInp, subsidy: propertyType !== "commercial" },
+        cfg,
+      );
+      autoSizedRef.current.add(building.id);
+      patchInputs(
+        building.id,
+        {
+          bill: monthlyBillInr,
+          panels: scenario.recommendedPanels,
+          subsidy: propertyType !== "commercial",
+        },
+        building,
+      );
+      markAnalyzed(building.id);
+      setShowPanels(true);
+      setStep(0);
+      setMobileView("card");
+      setShowOnboarding(false);
+      void runSolarSources(building);
+    },
+    [addBuildings, cfg, markAnalyzed, patchInputs, runSolarSources, setSelectedId, setTypes],
+  );
+
+  const handleOnboardingSkip = useCallback(() => {
+    try {
+      window.localStorage.setItem(ONBOARDING_STORAGE_KEY, "1");
+    } catch {
+      // Ignore storage restrictions
+    }
+    setShowOnboarding(false);
+  }, []);
+
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return buildings;
@@ -547,6 +606,13 @@ function DashboardContent() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
+      {showOnboarding && (
+        <OnboardingFlow
+          onComplete={handleOnboardingComplete}
+          onSkip={handleOnboardingSkip}
+          searchPlaces={searchGoogleThanePlaces}
+        />
+      )}
       <SidebarNav onDashboardClick={() => setStep(0)} />
 
       {/* Full-bleed 3D Real Map Canvas */}
@@ -731,11 +797,6 @@ function DashboardContent() {
                 {matches.length === 0 && osmResults.length === 0 && googleResults.length === 0 && (
                   <div className="p-3 text-xs text-muted-foreground">
                     <p className="text-sm">{searchingOsm ? t.searchingThane : t.noResults}</p>
-                    {googleSearchDenied && !searchingOsm && (
-                      <p className="mt-1 text-[11px] leading-snug text-warning">
-                        {t.googlePlacesSearchNote}
-                      </p>
-                    )}
                   </div>
                 )}
 
@@ -818,6 +879,17 @@ function DashboardContent() {
               <span className="hidden xl:inline">
                 {loadingArea ? t.osmLoadingArea : t.osmLoadArea}
               </span>
+            </Button>
+            <Button
+              variant="glass"
+              size="pill"
+              onClick={() => setShowOnboarding(true)}
+              title={t.onboardingSetupTrigger}
+              aria-label={t.onboardingSetupTrigger}
+              className="h-10 px-3"
+            >
+              <SlidersHorizontal className="size-4 text-primary" />
+              <span className="hidden 2xl:inline">{t.onboardingSetupTrigger}</span>
             </Button>
             <Button
               variant="glass"

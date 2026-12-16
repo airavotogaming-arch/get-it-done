@@ -4,8 +4,11 @@ import {
   DEFAULT_CONFIG,
   MAPDWELL_COLORS,
   assessSolarTier,
+  billPresetsForType,
   buildingsToGeoJson,
   calc,
+  createPinnedThaneBuilding,
+  defaultBillForType,
   defaultInputs,
   emiFor,
   estimateBillScenario,
@@ -328,5 +331,22 @@ describe("panel placement", () => {
     expect(isInsideThaneCity(19.1579, 72.9935, "Sector 5, Airoli, Navi Mumbai")).toBe(false);
     expect(isInsideThaneCity(19.1726, 72.9565, "Mulund West, Mumbai")).toBe(false);
     expect(isInsideThaneCity(19.2813, 73.0483, "Bhiwandi, Maharashtra")).toBe(false);
+  });
+
+  it("provides centralized onboarding bill presets and fallback Thane pin buildings", () => {
+    expect(defaultBillForType("residential")).toBeGreaterThan(0);
+    expect(billPresetsForType("society").length).toBe(4);
+    expect(billPresetsForType("commercial", 95000)).toContain(95000);
+
+    const pinned = createPinnedThaneBuilding({
+      lat: 19.2183,
+      lng: 72.9781,
+      name: "Custom Thane Roof",
+      address: "Naupada, Thane (W)",
+      type: "residential",
+    });
+    expect(pinned.id).toMatch(/^pin-/);
+    expect(pinned.footprint).toBeGreaterThan(0);
+    expect(pinned.isLiveOsm).toBe(true);
   });
 });

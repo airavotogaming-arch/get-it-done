@@ -2240,6 +2240,214 @@ interface PlacePhotoPayload {
   authorAttributions: { displayName: string; uri?: string }[];
 }
 
+let googlePlacesBlockedUntil = 0;
+
+function extractDistinctiveWords(name: string): string[] {
+  const generic = new Set([
+    "thane",
+    "west",
+    "east",
+    "road",
+    "marg",
+    "near",
+    "maharashtra",
+    "india",
+    "tower",
+    "towers",
+    "mall",
+    "chs",
+    "society",
+    "housing",
+    "building",
+    "apartment",
+    "apartments",
+    "complex",
+    "residency",
+    "heights",
+    "estate",
+    "enclave",
+    "plaza",
+    "park",
+    "center",
+    "centre",
+    "wing",
+    "phase",
+    "sector",
+    "nagar",
+  ]);
+  return name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !generic.has(w));
+}
+
+function titleMatchesPlaceName(title: string, cleanName: string): boolean {
+  const distinct = extractDistinctiveWords(cleanName);
+  const hay = title.toLowerCase();
+  if (distinct.length > 0) {
+    return distinct.every((w) => hay.includes(w));
+  }
+  const tokens = cleanName
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && w !== "thane");
+  return tokens.length === 0 || tokens.every((w) => hay.includes(w));
+}
+
+async function fetchFreePlacePhotos(
+  name: string,
+  locality?: string,
+): Promise<{ photos: PlacePhotoPayload[]; sourceUri?: string }> {
+  const cleanName = name.replace(/^Thane Roof #\d+$/i, "").trim();
+  const queryText = cleanName ? `${cleanName} Thane` : `${locality ?? ""} Thane`.trim();
+  if (!queryText) return { photos: [] };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  const out: PlacePhotoPayload[] = [];
+  const seenUrls = new Set<string>();
+  let sourceUri: string | undefined;
+
+  const stripHtml = (s: string) =>
+    s
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  try {
+    const commonsUrl =
+      "https://commons.wikimedia.org/w/api.php?" +
+      new URLSearchParams({
+        action: "query",
+        generator: "search",
+        gsrnamespace: "6",
+        gsrsearch: queryText,
+        gsrlimit: "8",
+        prop: "imageinfo",
+        iiprop: "url|extmetadata|mime|size",
+        iiurlwidth: "960",
+        format: "json",
+        origin: "*",
+      });
+
+    const wikiUrl =
+      `${WIKIPEDIA_API_URL}?` +
+      new URLSearchParams({
+        action: "query",
+        generator: "search",
+        gsrsearch: queryText,
+        gsrlimit: "3",
+        prop: "pageimages|info",
+        inprop: "url",
+        piprop: "thumbnail",
+        pithumbsize: "960",
+        format: "json",
+        origin: "*",
+      });
+
+    const [commonsRes, wikiRes] = await Promise.all([
+      fetch(commonsUrl, { signal: controller.signal, headers: { "User-Agent": USER_AGENT } }).catch(
+        () => null,
+      ),
+      fetch(wikiUrl, { signal: controller.signal, headers: { "User-Agent": USER_AGENT } }).catch(
+        () => null,
+      ),
+    ]);
+
+    if (commonsRes?.ok) {
+      const cJson = (await commonsRes.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              index?: number;
+              title?: string;
+              imageinfo?: Array<{
+                thumburl?: string;
+                url?: string;
+                descriptionurl?: string;
+                mime?: string;
+                width?: number;
+                height?: number;
+                extmetadata?: { Artist?: { value?: string } };
+              }>;
+            }
+          >;
+        };
+      };
+      const sortedCommons = Object.values(cJson.query?.pages ?? {}).sort(
+        (a, b) => (a.index ?? 999) - (b.index ?? 999),
+      );
+      for (const page of sortedCommons) {
+        const info = page.imageinfo?.[0];
+        const mime = info?.mime ?? "";
+        if (!/^image\/(jpeg|webp)$/i.test(mime)) continue;
+        if (cleanName && page.title && !titleMatchesPlaceName(page.title, cleanName)) continue;
+        const photoUri = info?.thumburl ?? info?.url;
+        if (!photoUri || seenUrls.has(photoUri)) continue;
+        seenUrls.add(photoUri);
+        const artist = info?.extmetadata?.Artist?.value
+          ? stripHtml(info.extmetadata.Artist.value)
+          : "Wikimedia Commons";
+        out.push({
+          photoUri,
+          ...(typeof info?.width === "number" ? { widthPx: info.width } : {}),
+          ...(typeof info?.height === "number" ? { heightPx: info.height } : {}),
+          authorAttributions: [
+            info?.descriptionurl
+              ? { displayName: artist || "Wikimedia Commons", uri: info.descriptionurl }
+              : { displayName: artist || "Wikimedia Commons" },
+          ],
+        });
+      }
+    }
+
+    if (wikiRes?.ok) {
+      const wJson = (await wikiRes.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              index?: number;
+              title?: string;
+              fullurl?: string;
+              thumbnail?: { source?: string; width?: number; height?: number };
+            }
+          >;
+        };
+      };
+      const sortedWiki = Object.values(wJson.query?.pages ?? {}).sort(
+        (a, b) => (a.index ?? 999) - (b.index ?? 999),
+      );
+      for (const page of sortedWiki) {
+        if (cleanName && page.title && !titleMatchesPlaceName(page.title, cleanName)) continue;
+        if (!sourceUri && page.fullurl) sourceUri = page.fullurl;
+        const thumb = page.thumbnail?.source;
+        if (!thumb || seenUrls.has(thumb) || /\.(svg|png)(\?|$)/i.test(thumb)) continue;
+        seenUrls.add(thumb);
+        out.push({
+          photoUri: thumb,
+          ...(typeof page.thumbnail?.width === "number" ? { widthPx: page.thumbnail.width } : {}),
+          ...(typeof page.thumbnail?.height === "number"
+            ? { heightPx: page.thumbnail.height }
+            : {}),
+          authorAttributions: [
+            page.fullurl
+              ? { displayName: `${page.title ?? "Wikipedia"}`, uri: page.fullurl }
+              : { displayName: page.title ?? "Wikipedia" },
+          ],
+        });
+      }
+    }
+  } catch {
+    // Non-blocking free photo lookup
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return { photos: out.slice(0, 8), ...(sourceUri ? { sourceUri } : {}) };
+}
+
 async function handlePlacePhotos(request: Request): Promise<Response> {
   if (!isSameOriginPost(request)) {
     return jsonResponse({ status: "error", reason: "Forbidden origin", photos: [] }, 403);
@@ -2257,126 +2465,131 @@ async function handlePlacePhotos(request: Request): Promise<Response> {
     return jsonResponse({ status: "error", reason: "INVALID_REQUEST", photos: [] }, 400);
   }
 
+  const d = parsed.data;
+  const mapsSearchUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    [d.name, d.locality, "Thane"].filter(Boolean).join(", "),
+  )}`;
+
   const apiKey =
     (await resolveEnvKey("GOOGLE_PLACES_API_KEY")) ||
     (await resolveEnvKey("VITE_GOOGLE_MAPS_API_KEY"));
-  if (!apiKey) {
-    return jsonResponse({ status: "permission_denied", reason: "NO_API_KEY", photos: [] });
-  }
 
-  const d = parsed.data;
-  const textQuery = [d.name, d.locality, "Thane"].filter(Boolean).join(", ");
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-
-  try {
-    const searchRes = await fetch("https://places.googleapis.com/v1/places:searchText", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask":
-          "places.id,places.displayName,places.formattedAddress,places.googleMapsUri,places.googleMapsLinks,places.photos",
-        "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
-      },
-      body: JSON.stringify({
-        textQuery,
-        pageSize: 1,
-        languageCode: "en",
-        regionCode: "IN",
-        locationBias: {
-          circle: {
-            center: { latitude: d.lat, longitude: d.lng },
-            radius: 1500,
-          },
+  if (apiKey && Date.now() >= googlePlacesBlockedUntil) {
+    const textQuery = [d.name, d.locality, "Thane"].filter(Boolean).join(", ");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const searchRes = await fetch("https://places.googleapis.com/v1/places:searchText", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": apiKey,
+          "X-Goog-FieldMask":
+            "places.id,places.displayName,places.formattedAddress,places.googleMapsUri,places.googleMapsLinks,places.photos",
+          "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
         },
-      }),
-    });
-
-    if (searchRes.status === 403 || searchRes.status === 401) {
-      return jsonResponse({
-        status: "permission_denied",
-        reason: "PLACES_API_NOT_ENABLED",
-        photos: [],
-      });
-    }
-    if (searchRes.status === 429) {
-      return jsonResponse({ status: "error", reason: "RATE_LIMITED", photos: [] });
-    }
-    if (!searchRes.ok) {
-      return jsonResponse({ status: "error", reason: `HTTP_${searchRes.status}`, photos: [] });
-    }
-
-    const searchData = (await searchRes.json()) as {
-      places?: Array<{
-        id?: string;
-        displayName?: { text?: string };
-        formattedAddress?: string;
-        googleMapsUri?: string;
-        googleMapsLinks?: { photosUri?: string; placeUri?: string };
-        photos?: Array<{
-          name?: string;
-          widthPx?: number;
-          heightPx?: number;
-          authorAttributions?: Array<{ displayName?: string; uri?: string }>;
-        }>;
-      }>;
-    };
-
-    const place = searchData.places?.[0];
-    if (!place) {
-      return jsonResponse({ status: "empty", photos: [] });
-    }
-
-    const rawPhotos = (place.photos ?? []).slice(0, 8).filter((p) => Boolean(p.name));
-    const resolvedPhotos = (
-      await Promise.all(
-        rawPhotos.map(async (p): Promise<PlacePhotoPayload | null> => {
-          const mediaUrl =
-            `https://places.googleapis.com/v1/${p.name}/media` +
-            `?maxWidthPx=1000&maxHeightPx=750&skipHttpRedirect=true`;
-          const mediaRes = await fetch(mediaUrl, {
-            signal: controller.signal,
-            headers: {
-              "X-Goog-Api-Key": apiKey,
-              "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+        body: JSON.stringify({
+          textQuery,
+          pageSize: 1,
+          languageCode: "en",
+          regionCode: "IN",
+          locationBias: {
+            circle: {
+              center: { latitude: d.lat, longitude: d.lng },
+              radius: 1500,
             },
-          });
-          if (!mediaRes.ok) return null;
-          const mediaJson = (await mediaRes.json()) as { photoUri?: string };
-          if (!mediaJson.photoUri) return null;
-          const authors = (p.authorAttributions ?? [])
-            .filter((a) => Boolean(a.displayName))
-            .map((a) => {
-              const href = a.uri ? (a.uri.startsWith("//") ? `https:${a.uri}` : a.uri) : undefined;
-              return href
-                ? { displayName: a.displayName!, uri: href }
-                : { displayName: a.displayName! };
-            });
-          return {
-            photoUri: mediaJson.photoUri,
-            ...(typeof p.widthPx === "number" ? { widthPx: p.widthPx } : {}),
-            ...(typeof p.heightPx === "number" ? { heightPx: p.heightPx } : {}),
-            authorAttributions: authors,
-          };
+          },
         }),
-      )
-    ).filter((p): p is PlacePhotoPayload => p !== null);
+      });
 
-    return jsonResponse({
-      status: resolvedPhotos.length > 0 ? "ready" : "empty",
-      placeId: place.id,
-      placeName: place.displayName?.text,
-      formattedAddress: place.formattedAddress,
-      googleMapsUri: place.googleMapsLinks?.photosUri ?? place.googleMapsUri,
-      photos: resolvedPhotos,
-    });
-  } catch {
-    return jsonResponse({ status: "error", reason: "NETWORK_ERROR", photos: [] });
-  } finally {
-    clearTimeout(timer);
+      if (searchRes.status === 401 || searchRes.status === 403) {
+        googlePlacesBlockedUntil = Date.now() + 10 * 60_000;
+      } else if (searchRes.ok) {
+        const searchData = (await searchRes.json()) as {
+          places?: Array<{
+            id?: string;
+            displayName?: { text?: string };
+            formattedAddress?: string;
+            googleMapsUri?: string;
+            googleMapsLinks?: { photosUri?: string; placeUri?: string };
+            photos?: Array<{
+              name?: string;
+              widthPx?: number;
+              heightPx?: number;
+              authorAttributions?: Array<{ displayName?: string; uri?: string }>;
+            }>;
+          }>;
+        };
+
+        const place = searchData.places?.[0];
+        if (place) {
+          const rawPhotos = (place.photos ?? []).slice(0, 8).filter((p) => Boolean(p.name));
+          const resolvedPhotos = (
+            await Promise.all(
+              rawPhotos.map(async (p): Promise<PlacePhotoPayload | null> => {
+                const mediaUrl =
+                  `https://places.googleapis.com/v1/${p.name}/media` +
+                  `?maxWidthPx=1000&maxHeightPx=750&skipHttpRedirect=true`;
+                const mediaRes = await fetch(mediaUrl, {
+                  signal: controller.signal,
+                  headers: {
+                    "X-Goog-Api-Key": apiKey,
+                    "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
+                  },
+                });
+                if (!mediaRes.ok) return null;
+                const mediaJson = (await mediaRes.json()) as { photoUri?: string };
+                if (!mediaJson.photoUri) return null;
+                const authors = (p.authorAttributions ?? [])
+                  .filter((a) => Boolean(a.displayName))
+                  .map((a) => {
+                    const href = a.uri
+                      ? a.uri.startsWith("//")
+                        ? `https:${a.uri}`
+                        : a.uri
+                      : undefined;
+                    return href
+                      ? { displayName: a.displayName!, uri: href }
+                      : { displayName: a.displayName! };
+                  });
+                return {
+                  photoUri: mediaJson.photoUri,
+                  ...(typeof p.widthPx === "number" ? { widthPx: p.widthPx } : {}),
+                  ...(typeof p.heightPx === "number" ? { heightPx: p.heightPx } : {}),
+                  authorAttributions: authors,
+                };
+              }),
+            )
+          ).filter((p): p is PlacePhotoPayload => p !== null);
+
+          if (resolvedPhotos.length > 0) {
+            return jsonResponse({
+              status: "ready",
+              placeId: place.id,
+              placeName: place.displayName?.text,
+              formattedAddress: place.formattedAddress,
+              googleMapsUri:
+                place.googleMapsLinks?.photosUri ?? place.googleMapsUri ?? mapsSearchUrl,
+              photos: resolvedPhotos,
+            });
+          }
+        }
+      }
+    } catch {
+      // Fall through to free Wikimedia/Wikipedia gallery
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  const free = await fetchFreePlacePhotos(d.name, d.locality);
+  return jsonResponse({
+    status: free.photos.length > 0 ? "ready" : "empty",
+    source: "free",
+    googleMapsUri: mapsSearchUrl,
+    photos: free.photos,
+  });
 }
 
 const PlaceSearchRequestSchema = z.object({
@@ -2392,6 +2605,8 @@ interface PlaceSearchCandidate {
   type: "residential" | "commercial" | "society";
 }
 
+const FREE_SEARCH_CACHE = new Map<string, { expiresAt: number; places: PlaceSearchCandidate[] }>();
+
 function classifyPlaceType(
   types: string[] = [],
   primaryType = "",
@@ -2399,20 +2614,291 @@ function classifyPlaceType(
 ): "residential" | "commercial" | "society" {
   const joined = `${primaryType} ${types.join(" ")} ${name}`.toLowerCase();
   if (
-    /\b(shopping_mall|store|hospital|school|university|office|hotel|bank|restaurant|corporate|commercial|plaza|mall|it_park|industrial)\b/.test(
+    /\b(shopping_mall|store|hospital|school|university|office|hotel|bank|restaurant|corporate|commercial|plaza|mall|it_park|industrial|cinema|theatre)\b/.test(
       joined,
     )
   ) {
     return "commercial";
   }
   if (
-    /\b(apartment|condominium|housing|society|tower|towers|residency|heights|complex|enclave|estate)\b/.test(
+    /\b(apartment|condominium|housing|society|tower|towers|residency|heights|complex|enclave|estate|chs)\b/.test(
       joined,
     )
   ) {
     return "society";
   }
   return "commercial";
+}
+
+function queryMatchesName(query: string, candidateText: string): boolean {
+  const distinct = extractDistinctiveWords(query);
+  const hay = candidateText.toLowerCase();
+  if (distinct.length > 0) {
+    return distinct.every((tok) => hay.includes(tok));
+  }
+  const stopWords = new Set(["thane", "west", "east", "road", "marg", "near", "maharashtra"]);
+  const tokens = query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !stopWords.has(w));
+  return tokens.length === 0 || tokens.every((tok) => hay.includes(tok));
+}
+
+function candidateHasAnyDistinctiveWord(query: string, candidateText: string): boolean {
+  const distinct = extractDistinctiveWords(query);
+  if (distinct.length === 0) return true;
+  const hay = candidateText.toLowerCase();
+  return distinct.some((tok) => hay.includes(tok));
+}
+
+async function searchPhotonArcgisThane(query: string): Promise<PlaceSearchCandidate[]> {
+  const cleanQ = query.trim();
+  const withThane = /\bthane\b/i.test(cleanQ) ? cleanQ : `${cleanQ}, Thane`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  const out: PlaceSearchCandidate[] = [];
+
+  try {
+    const photonUrl =
+      "https://photon.komoot.io/api/?" +
+      new URLSearchParams({
+        q: withThane,
+        lat: "19.2183",
+        lon: "72.9781",
+        bbox: `${THANE_BOUNDS.west},${THANE_BOUNDS.south},${THANE_BOUNDS.east},${THANE_BOUNDS.north}`,
+        limit: "8",
+      });
+
+    const arcgisUrl =
+      "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?" +
+      new URLSearchParams({
+        SingleLine: `${withThane}, Maharashtra`,
+        searchExtent: `${THANE_BOUNDS.west},${THANE_BOUNDS.south},${THANE_BOUNDS.east},${THANE_BOUNDS.north}`,
+        location: "72.9781,19.2183",
+        maxLocations: "6",
+        outFields: "PlaceName,Place_addr,Type,Addr_type",
+        f: "json",
+      });
+
+    const [pRes, aRes] = await Promise.all([
+      fetch(photonUrl, { signal: controller.signal, headers: { "User-Agent": USER_AGENT } }).catch(
+        () => null,
+      ),
+      fetch(arcgisUrl, { signal: controller.signal, headers: { "User-Agent": USER_AGENT } }).catch(
+        () => null,
+      ),
+    ]);
+
+    if (pRes?.ok) {
+      const pJson = (await pRes.json()) as {
+        features?: Array<{
+          geometry?: { coordinates?: [number, number] };
+          properties?: {
+            osm_type?: string;
+            osm_id?: number;
+            name?: string;
+            street?: string;
+            district?: string;
+            city?: string;
+            osm_key?: string;
+            osm_value?: string;
+          };
+        }>;
+      };
+      for (const f of pJson.features ?? []) {
+        const coords = f.geometry?.coordinates;
+        const p = f.properties;
+        if (!coords || !p?.name) continue;
+        const [lng, lat] = coords;
+        const address = [p.street, p.district, p.city ?? "Thane", "Maharashtra"]
+          .filter(Boolean)
+          .join(", ");
+        if (!isInsideThaneCity(lat, lng, address)) continue;
+        out.push({
+          id: `photon-${p.osm_type ?? "x"}-${p.osm_id ?? `${lat.toFixed(5)}-${lng.toFixed(5)}`}`,
+          name: p.name.trim(),
+          address,
+          lat,
+          lng,
+          type: classifyPlaceType([p.osm_key ?? "", p.osm_value ?? ""], p.osm_value, p.name),
+        });
+      }
+    }
+
+    if (aRes?.ok) {
+      const aJson = (await aRes.json()) as {
+        candidates?: Array<{
+          address?: string;
+          score?: number;
+          location?: { x?: number; y?: number };
+          attributes?: {
+            PlaceName?: string;
+            Place_addr?: string;
+            Type?: string;
+            Addr_type?: string;
+          };
+        }>;
+      };
+      for (const c of aJson.candidates ?? []) {
+        const lat = c.location?.y;
+        const lng = c.location?.x;
+        const addrType = c.attributes?.Addr_type ?? "";
+        const typeLabel = c.attributes?.Type ?? "";
+        const placeName = c.attributes?.PlaceName?.trim() || c.address?.trim() || "";
+        const fullAddr =
+          c.attributes?.Place_addr?.trim() || c.address?.trim() || "Thane, Maharashtra";
+        if (typeof lat !== "number" || typeof lng !== "number" || !placeName) continue;
+        if ((c.score ?? 0) < 78) continue;
+        if (/^(Locality|Subregion|Region|Country)$/i.test(addrType)) continue;
+        if (/^(City|County|State|Country)$/i.test(typeLabel)) continue;
+        if (!isInsideThaneCity(lat, lng, fullAddr)) continue;
+        out.push({
+          id: `arcgis-${lat.toFixed(5)}-${lng.toFixed(5)}`,
+          name: placeName,
+          address: fullAddr,
+          lat,
+          lng,
+          type: classifyPlaceType([typeLabel], addrType, placeName),
+        });
+      }
+    }
+  } catch {
+    // Non-blocking geocoder fallback
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return out;
+}
+
+const GroqPlaceMatchesSchema = z.object({
+  matches: z
+    .array(
+      z.object({
+        name: z.string().trim().min(2).max(160),
+        address: z.string().trim().min(3).max(240),
+        streetLandmark: z.string().trim().max(120).optional(),
+        lat: z.coerce.number().finite(),
+        lng: z.coerce.number().finite(),
+        type: z.enum(["commercial", "society", "residential"]).optional(),
+      }),
+    )
+    .max(5),
+});
+
+async function resolveThanePlacesViaGroqSearch(query: string): Promise<PlaceSearchCandidate[]> {
+  const groqKey = await resolveGroqApiKey();
+  if (!groqKey) return [];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(GROQ_API_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${groqKey}`,
+      },
+      body: JSON.stringify({
+        model: FALLBACK_MODEL,
+        temperature: 0,
+        max_completion_tokens: 1600,
+        reasoning_effort: "low",
+        tools: [{ type: "browser_search" }],
+        messages: [
+          {
+            role: "system",
+            content:
+              "Use browser_search to verify the exact building, mall, office tower, or housing society strictly inside Thane Municipal Corporation limits, Maharashtra, India (exclude Airoli, Mulund, Bhiwandi, Kalyan). " +
+              "Find its exact street address (e.g. LBS Marg, Gokul Nagar, Panch Pakhadi, Wagle Estate, Ghodbunder Road) and accurate latitude/longitude. " +
+              'Reply ONLY valid JSON: {"matches":[{"name":"official name","address":"street, locality, Thane","streetLandmark":"road or circle in Thane","lat":number,"lng":number,"type":"commercial|society|residential"}]}',
+          },
+          {
+            role: "user",
+            content: /\bthane\b/i.test(query) ? query : `${query} Thane`,
+          },
+        ],
+      }),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const rawText = data.choices?.[0]?.message?.content ?? "";
+    const parsedObj = extractJsonObject(rawText);
+    if (!parsedObj) return [];
+    const parsed = GroqPlaceMatchesSchema.safeParse(parsedObj);
+    if (!parsed.success) return [];
+
+    const out: PlaceSearchCandidate[] = [];
+    for (const m of parsed.data.matches) {
+      let lat = m.lat;
+      let lng = m.lng;
+      if (!isInsideThaneCity(lat, lng, m.address) && m.streetLandmark) {
+        const fallback = await searchPhotonArcgisThane(m.streetLandmark);
+        if (fallback[0]) {
+          lat = fallback[0].lat;
+          lng = fallback[0].lng;
+        }
+      }
+      if (!isInsideThaneCity(lat, lng, m.address)) continue;
+      out.push({
+        id: `web-${lat.toFixed(5)}-${lng.toFixed(5)}`,
+        name: m.name,
+        address: m.address,
+        lat,
+        lng,
+        type: m.type ?? classifyPlaceType([], "", m.name),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function dedupePlaceCandidates(items: PlaceSearchCandidate[]): PlaceSearchCandidate[] {
+  const kept: PlaceSearchCandidate[] = [];
+  for (const item of items) {
+    const dup = kept.some(
+      (k) =>
+        Math.hypot((k.lat - item.lat) * 111_000, (k.lng - item.lng) * 104_000) < 75 &&
+        k.name.toLowerCase() === item.name.toLowerCase(),
+    );
+    if (!dup) kept.push(item);
+  }
+  return kept.slice(0, 8);
+}
+
+async function searchFreeThanePlaces(query: string): Promise<PlaceSearchCandidate[]> {
+  const cacheKey = query.trim().toLowerCase();
+  const cached = FREE_SEARCH_CACHE.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.places;
+  }
+
+  const geoHits = await searchPhotonArcgisThane(query);
+  const relevantGeoHits = geoHits.filter((g) =>
+    candidateHasAnyDistinctiveWord(query, `${g.name} ${g.address}`),
+  );
+  const exactGeoHits = relevantGeoHits.filter((g) =>
+    queryMatchesName(query, `${g.name} ${g.address}`),
+  );
+
+  let merged = [...exactGeoHits, ...relevantGeoHits];
+  if (exactGeoHits.length < 2 && query.trim().length >= 3) {
+    const webHits = await resolveThanePlacesViaGroqSearch(query);
+    merged = [...webHits, ...exactGeoHits, ...relevantGeoHits];
+  }
+
+  const places = dedupePlaceCandidates(merged);
+  if (places.length > 0) {
+    FREE_SEARCH_CACHE.set(cacheKey, { expiresAt: Date.now() + 10 * 60_000, places });
+  }
+  return places;
 }
 
 async function handlePlaceSearch(request: Request): Promise<Response> {
@@ -2432,92 +2918,85 @@ async function handlePlaceSearch(request: Request): Promise<Response> {
     return jsonResponse({ status: "error", reason: "INVALID_REQUEST", places: [] }, 400);
   }
 
+  const q = parsed.data.query;
   const apiKey =
     (await resolveEnvKey("GOOGLE_PLACES_API_KEY")) ||
     (await resolveEnvKey("VITE_GOOGLE_MAPS_API_KEY"));
-  if (!apiKey) {
-    return jsonResponse({ status: "permission_denied", reason: "NO_API_KEY", places: [] });
-  }
 
-  const q = parsed.data.query;
-  const textQuery = /\bthane\b/i.test(q) ? q : `${q}, Thane`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-
-  try {
-    const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask":
-          "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType",
-        "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
-      },
-      body: JSON.stringify({
-        textQuery,
-        pageSize: 10,
-        languageCode: "en",
-        regionCode: "IN",
-        locationRestriction: {
-          rectangle: {
-            low: { latitude: THANE_BOUNDS.south, longitude: THANE_BOUNDS.west },
-            high: { latitude: THANE_BOUNDS.north, longitude: THANE_BOUNDS.east },
-          },
+  if (apiKey && Date.now() >= googlePlacesBlockedUntil) {
+    const textQuery = /\bthane\b/i.test(q) ? q : `${q}, Thane`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Goog-Api-Key": apiKey,
+          "X-Goog-FieldMask":
+            "places.id,places.displayName,places.formattedAddress,places.location,places.types,places.primaryType",
+          "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
         },
-      }),
-    });
-
-    if (res.status === 403 || res.status === 401) {
-      return jsonResponse({
-        status: "permission_denied",
-        reason: "PLACES_API_NOT_ENABLED",
-        places: [],
+        body: JSON.stringify({
+          textQuery,
+          pageSize: 10,
+          languageCode: "en",
+          regionCode: "IN",
+          locationRestriction: {
+            rectangle: {
+              low: { latitude: THANE_BOUNDS.south, longitude: THANE_BOUNDS.west },
+              high: { latitude: THANE_BOUNDS.north, longitude: THANE_BOUNDS.east },
+            },
+          },
+        }),
       });
-    }
-    if (res.status === 429) {
-      return jsonResponse({ status: "error", reason: "RATE_LIMITED", places: [] });
-    }
-    if (!res.ok) {
-      return jsonResponse({ status: "error", reason: `HTTP_${res.status}`, places: [] });
-    }
 
-    const payload = (await res.json()) as {
-      places?: Array<{
-        id?: string;
-        displayName?: { text?: string };
-        formattedAddress?: string;
-        location?: { latitude?: number; longitude?: number };
-        types?: string[];
-        primaryType?: string;
-      }>;
-    };
+      if (res.status === 401 || res.status === 403) {
+        googlePlacesBlockedUntil = Date.now() + 10 * 60_000;
+      } else if (res.ok) {
+        const payload = (await res.json()) as {
+          places?: Array<{
+            id?: string;
+            displayName?: { text?: string };
+            formattedAddress?: string;
+            location?: { latitude?: number; longitude?: number };
+            types?: string[];
+            primaryType?: string;
+          }>;
+        };
 
-    const filtered: PlaceSearchCandidate[] = [];
-    for (const p of payload.places ?? []) {
-      const lat = p.location?.latitude;
-      const lng = p.location?.longitude;
-      const name = p.displayName?.text?.trim();
-      const address = p.formattedAddress?.trim() ?? "Thane, Maharashtra";
-      if (!p.id || !name || typeof lat !== "number" || typeof lng !== "number") continue;
-      if (!isInsideThaneCity(lat, lng, address)) continue;
-      filtered.push({
-        id: p.id,
-        name,
-        address,
-        lat,
-        lng,
-        type: classifyPlaceType(p.types, p.primaryType, name),
-      });
+        const filtered: PlaceSearchCandidate[] = [];
+        for (const p of payload.places ?? []) {
+          const lat = p.location?.latitude;
+          const lng = p.location?.longitude;
+          const name = p.displayName?.text?.trim();
+          const address = p.formattedAddress?.trim() ?? "Thane, Maharashtra";
+          if (!p.id || !name || typeof lat !== "number" || typeof lng !== "number") continue;
+          if (!isInsideThaneCity(lat, lng, address)) continue;
+          filtered.push({
+            id: p.id,
+            name,
+            address,
+            lat,
+            lng,
+            type: classifyPlaceType(p.types, p.primaryType, name),
+          });
+        }
+
+        if (filtered.length > 0) {
+          return jsonResponse({ status: "ready", source: "google", places: filtered.slice(0, 8) });
+        }
+      }
+    } catch {
+      // Fall through to free multi-source Thane search
+    } finally {
+      clearTimeout(timer);
     }
-
-    return jsonResponse({ status: "ready", places: filtered.slice(0, 8) });
-  } catch {
-    return jsonResponse({ status: "error", reason: "NETWORK_ERROR", places: [] });
-  } finally {
-    clearTimeout(timer);
   }
+
+  const freePlaces = await searchFreeThanePlaces(q);
+  return jsonResponse({ status: "ready", source: "free", places: freePlaces });
 }
 
 export async function handleApiRequest(request: Request): Promise<Response | null> {
