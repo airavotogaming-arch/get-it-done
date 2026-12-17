@@ -650,7 +650,7 @@ function DashboardContent() {
       });
       const maxCapTimer = window.setTimeout(() => {
         finishRadarTransition(seq);
-      }, 4400);
+      }, 60_000);
       radarTimersRef.current.push(maxCapTimer);
 
       void Promise.all([
