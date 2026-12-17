@@ -72,6 +72,7 @@ import {
 } from "./Part2Tools";
 
 const ONBOARDING_STORAGE_KEY = "sunroof-thane-onboarded-v1";
+const RADAR_SUCCESS_HOLD_MS = 1800;
 
 const TYPES: BuildingType[] = ["residential", "commercial", "society"];
 const GOOGLE_MAPS_API_KEY = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
@@ -155,6 +156,7 @@ function DashboardContent() {
     monthlyBillInr: number;
   } | null>(null);
   const [radarFading, setRadarFading] = useState(false);
+  const [radarDone, setRadarDone] = useState(false);
   const radarRunSeq = useRef(0);
   const radarTimersRef = useRef<number[]>([]);
   const placesLib = useMapsLibrary("places");
@@ -563,10 +565,23 @@ function DashboardContent() {
         if (seq !== undefined && radarRunSeq.current !== seq) return;
         setRadarTransition(null);
         setRadarFading(false);
+        setRadarDone(false);
       }, 480);
       radarTimersRef.current.push(fadeId);
     },
     [clearRadarTimers],
+  );
+
+  // Show the success tick for a moment before the 3D roof is revealed.
+  const completeRadarTransition = useCallback(
+    (seq: number) => {
+      if (radarRunSeq.current !== seq) return;
+      clearRadarTimers();
+      setRadarDone(true);
+      const holdId = window.setTimeout(() => finishRadarTransition(seq), RADAR_SUCCESS_HOLD_MS);
+      radarTimersRef.current.push(holdId);
+    },
+    [clearRadarTimers, finishRadarTransition],
   );
 
   const handleOnboardingComplete = useCallback(
@@ -609,6 +624,7 @@ function DashboardContent() {
       clearRadarTimers();
       const seq = ++radarRunSeq.current;
       setRadarFading(false);
+      setRadarDone(false);
       setRadarTransition({ building, monthlyBillInr });
 
       const currentRes = calc(
@@ -649,7 +665,7 @@ function DashboardContent() {
         radarTimersRef.current.push(id);
       });
       const maxCapTimer = window.setTimeout(() => {
-        finishRadarTransition(seq);
+        completeRadarTransition(seq);
       }, 60_000);
       radarTimersRef.current.push(maxCapTimer);
 
@@ -657,14 +673,14 @@ function DashboardContent() {
         minShowcasePromise,
         Promise.allSettled([sizingPromise, sourcesPromise]),
       ]).then(() => {
-        finishRadarTransition(seq);
+        completeRadarTransition(seq);
       });
     },
     [
       addBuildings,
       cfg,
       clearRadarTimers,
-      finishRadarTransition,
+      completeRadarTransition,
       lang,
       markAnalyzed,
       patchInputs,
@@ -718,6 +734,7 @@ function DashboardContent() {
           lang={lang}
           t={t}
           fading={radarFading}
+          done={radarDone}
           onSkip={() => finishRadarTransition()}
         />
       )}

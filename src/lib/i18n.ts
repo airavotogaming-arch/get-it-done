@@ -466,6 +466,9 @@ const en = {
     "Preparing live 3D roof view",
   ],
   aiRadarSkip: "Open map",
+  aiRadarDoneStatus: "Analysis complete",
+  aiRadarDoneHeadline: "{name} is ready",
+  aiRadarDoneSubtitle: "Roof checked and solar plan sized. Opening your 3D roof…",
   months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
 };
 
@@ -918,6 +921,9 @@ const mr: typeof en = {
     "थेट 3D छत दृश्य तयार करत आहे",
   ],
   aiRadarSkip: "नकाशा उघडा",
+  aiRadarDoneStatus: "विश्लेषण पूर्ण झाले",
+  aiRadarDoneHeadline: "{name} तयार आहे",
+  aiRadarDoneSubtitle: "छत तपासले आणि सौर योजना तयार झाली. तुमचे 3D छत उघडत आहे…",
   months: ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"],
 };
 

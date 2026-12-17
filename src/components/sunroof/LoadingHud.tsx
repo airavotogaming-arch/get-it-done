@@ -263,6 +263,7 @@ export function AiRadarTransition({
   lang,
   t,
   fading = false,
+  done = false,
   onSkip,
 }: {
   building: Building;
@@ -270,6 +271,7 @@ export function AiRadarTransition({
   lang: Lang;
   t: Strings;
   fading?: boolean;
+  done?: boolean;
   onSkip: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -427,10 +429,15 @@ export function AiRadarTransition({
   }, [dots]);
 
   const currentStage = stages[stageIdx] ?? stages[0] ?? "";
-  const headline = t.aiRadarHeadline.replace("{name}", building.name);
-  const subtitle = t.aiRadarSubtitle
-    .replace("{area}", fmt(building.footprint))
-    .replace("{bill}", fmtInrCompact(monthlyBillInr, lang));
+  const headline = (done ? t.aiRadarDoneHeadline : t.aiRadarHeadline).replace(
+    "{name}",
+    building.name,
+  );
+  const subtitle = done
+    ? t.aiRadarDoneSubtitle
+    : t.aiRadarSubtitle
+        .replace("{area}", fmt(building.footprint))
+        .replace("{bill}", fmtInrCompact(monthlyBillInr, lang));
 
   return (
     <div
@@ -451,10 +458,50 @@ export function AiRadarTransition({
       <div className="relative flex w-full max-w-lg flex-col items-center">
         {/* Circular Radar Disc + Center Geometric Groq AI Emblem */}
         <div className="relative grid size-[296px] place-items-center sm:size-[328px]">
-          <canvas ref={canvasRef} aria-hidden="true" className="size-full select-none" />
+          <canvas
+            ref={canvasRef}
+            aria-hidden="true"
+            className={cn(
+              "size-full select-none transition-opacity duration-500",
+              done && "opacity-25",
+            )}
+          />
+
+          {/* Success: raised 3D tick badge once the analysis has finished */}
+          {done && (
+            <div className="absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 [perspective:600px]">
+              <div className="sr-tick-pop relative grid size-28 place-items-center rounded-full bg-[radial-gradient(circle_at_32%_24%,#f4ffc4_0%,#d4f56a_42%,#9dbb3f_100%)] shadow-[0_8px_0_#6f8a26,0_26px_48px_rgba(212,245,106,0.34),inset_0_3px_0_rgba(255,255,255,0.65),inset_0_-10px_18px_rgba(60,80,10,0.35)] sm:size-32">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-5 top-2.5 h-9 rounded-full bg-gradient-to-b from-white/55 to-transparent blur-[2px]"
+                />
+                <svg
+                  viewBox="0 0 48 48"
+                  fill="none"
+                  aria-hidden="true"
+                  className="relative size-16 drop-shadow-[0_2px_0_rgba(255,255,255,0.45)] sm:size-[72px]"
+                >
+                  <path
+                    className="sr-tick-draw"
+                    d="M12 25.5 L21 34 L37 15.5"
+                    stroke="#0b0d0a"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    pathLength={1}
+                  />
+                </svg>
+              </div>
+            </div>
+          )}
 
           {/* Centered Dark Hub with Geometric 6-Petal Electric Lime AI Star */}
-          <div className="absolute left-1/2 top-1/2 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/15 bg-[#101211] shadow-[0_0_30px_rgba(212,245,106,0.16),inset_0_1px_0_rgba(255,255,255,0.09)]">
+          <div
+            className={cn(
+              "absolute left-1/2 top-1/2 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/15 bg-[#101211] shadow-[0_0_30px_rgba(212,245,106,0.16),inset_0_1px_0_rgba(255,255,255,0.09)]",
+              done && "hidden",
+            )}
+          >
             <svg
               viewBox="0 0 36 36"
               fill="none"
@@ -475,12 +522,34 @@ export function AiRadarTransition({
 
         {/* Sleek Dark Glass Live Status Capsule */}
         <div className="-mt-6 relative z-10 inline-flex max-w-full items-center gap-2.5 rounded-full border border-white/14 bg-[#111312]/95 px-4 py-2 shadow-[0_14px_34px_rgba(0,0,0,0.85)]">
+          {done ? (
+            <span
+              aria-hidden="true"
+              className="grid size-4 shrink-0 place-items-center rounded-full bg-[#d4f56a] text-[#0b0d0a]"
+            >
+              <svg viewBox="0 0 12 12" fill="none" className="size-2.5">
+                <path
+                  d="M2.5 6.4 L5 8.8 L9.5 3.6"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+          ) : (
+            <span
+              aria-hidden="true"
+              className="size-4 shrink-0 rounded-full border-[1.75px] border-white/12 border-t-[#d4f56a] animate-spin motion-reduce:animate-none"
+            />
+          )}
           <span
-            aria-hidden="true"
-            className="size-4 shrink-0 rounded-full border-[1.75px] border-white/12 border-t-[#d4f56a] animate-spin motion-reduce:animate-none"
-          />
-          <span className="truncate text-xs font-medium text-neutral-100 sm:text-sm">
-            {currentStage}
+            className={cn(
+              "truncate text-xs font-medium sm:text-sm",
+              done ? "text-[#d4f56a]" : "text-neutral-100",
+            )}
+          >
+            {done ? t.aiRadarDoneStatus : currentStage}
           </span>
         </div>
 
@@ -496,7 +565,10 @@ export function AiRadarTransition({
         <button
           type="button"
           onClick={onSkip}
-          className="mt-6 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-neutral-400 transition-colors hover:border-[#d4f56a]/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+          className={cn(
+            "mt-6 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-neutral-400 transition-colors hover:border-[#d4f56a]/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]",
+            done && "invisible",
+          )}
         >
           {t.aiRadarSkip}
         </button>

@@ -430,7 +430,43 @@
   background-size: 44px 44px;
 }
 
+@keyframes sr-tick-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) rotateX(55deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08) rotateX(-8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotateX(0deg);
+  }
+}
+
+@keyframes sr-tick-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.sr-tick-pop {
+  animation: sr-tick-pop 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sr-tick-draw {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: sr-tick-draw 420ms ease-out 320ms forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .sr-tick-pop,
+  .sr-tick-draw {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
   .sr-card-swap,
   .sr-ai-shimmer::after,
   .sr-ai-wave-bar,
