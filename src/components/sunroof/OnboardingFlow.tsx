@@ -590,7 +590,7 @@ export function OnboardingFlow({
       role="dialog"
       aria-modal="true"
       aria-label={t.onboardingKicker}
-      className="fixed inset-0 z-50 flex flex-col overflow-y-auto bg-[#070808] text-white"
+      className="fixed inset-0 z-50 flex h-dvh flex-col overflow-hidden bg-[#070808] text-white"
     >
       {/* Subtle architectural lime halo behind focal stack */}
       <div
@@ -606,25 +606,28 @@ export function OnboardingFlow({
       <InteractiveSquareGrid />
 
       {/* Top Navigation & Language Strip */}
-      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 pt-4 sm:px-8 sm:pt-6">
-        <div className="flex items-center gap-3 bg-[#070808]/80 px-2.5 py-1.5 backdrop-blur-[2px]">
+      <header className="relative z-10 mx-auto flex w-full max-w-5xl shrink-0 items-center justify-between gap-2 px-3 pt-3 sm:gap-3 sm:px-8 sm:pt-6 short:pt-3!">
+        <div className="flex shrink-0 items-center gap-2 bg-[#070808]/80 px-2 py-1.5 backdrop-blur-[2px] sm:gap-3 sm:px-2.5">
           <div className="flex items-center gap-1.5" aria-hidden="true">
             {[1, 2, 3].map((n) => (
               <span
                 key={n}
                 className={cn(
-                  "h-[2px] w-6 transition-colors motion-reduce:transition-none",
+                  "h-[2px] w-3 transition-colors motion-reduce:transition-none sm:w-6",
                   n <= step ? "bg-[#d4f56a]" : "bg-white/15",
                 )}
               />
             ))}
           </div>
-          <span className="text-xs font-medium tracking-wide text-neutral-300 tabular-nums">
+          <span className="hidden whitespace-nowrap text-xs font-medium tracking-wide text-neutral-300 tabular-nums sm:inline">
             {t.onboardingStepLabel.replace("{n}", String(step))}
+          </span>
+          <span className="whitespace-nowrap text-xs font-medium text-neutral-300 tabular-nums sm:hidden">
+            {step}/3
           </span>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <div
             role="group"
             aria-label="Language"
@@ -637,7 +640,7 @@ export function OnboardingFlow({
                 onClick={() => setLang(code)}
                 aria-pressed={lang === code}
                 className={cn(
-                  "h-9 whitespace-nowrap px-2.5 text-xs font-semibold transition-colors sm:px-3",
+                  "h-9 whitespace-nowrap px-2 text-xs font-semibold transition-colors sm:px-3",
                   lang === code
                     ? "bg-[#d4f56a] text-[#070808]"
                     : "text-neutral-400 hover:text-white",
@@ -651,7 +654,7 @@ export function OnboardingFlow({
           <button
             type="button"
             onClick={onSkip}
-            className="h-9 whitespace-nowrap border border-white/12 bg-[#0b0d0c] px-3 text-xs font-medium text-neutral-300 transition-colors hover:border-[#d4f56a]/50 hover:text-[#d4f56a]"
+            className="h-9 min-w-0 truncate border border-white/12 bg-[#0b0d0c] px-2.5 text-xs font-medium text-neutral-300 transition-colors hover:border-[#d4f56a]/50 hover:text-[#d4f56a]"
           >
             {t.onboardingSkip}
           </button>
@@ -659,428 +662,434 @@ export function OnboardingFlow({
       </header>
 
       {/* Centered Single-Column Focal Flow */}
-      <main className="relative z-10 mx-auto flex w-full max-w-[490px] flex-1 flex-col justify-center px-4 py-8 sm:px-6">
-        {/* SunRoof Thane Brand Mark */}
-        <div className="mb-5 flex flex-col items-center">
-          <div className="mb-3 grid h-14 w-20 place-items-center border border-[#d4f56a]/30 bg-[#0d100c] px-2.5">
-            <BrandLogo className="h-9 w-auto" />
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="mx-auto my-auto flex max-h-full min-h-0 w-full max-w-[490px] flex-col px-4 py-6 sm:px-6 short:py-3!">
+          {/* SunRoof Thane Brand Mark */}
+          <div className="mb-5 flex shrink-0 flex-col items-center short:mb-3! tiny:hidden">
+            <div className="mb-3 grid h-14 w-20 place-items-center short:hidden border border-[#d4f56a]/30 bg-[#0d100c] px-2.5">
+              <BrandLogo className="h-9 w-auto" />
+            </div>
+            <span className="text-[11px] font-semibold tracking-[0.2em] text-[#d4f56a] uppercase">
+              {t.onboardingKicker}
+            </span>
           </div>
-          <span className="text-[11px] font-semibold tracking-[0.2em] text-[#d4f56a] uppercase">
-            {t.onboardingKicker}
-          </span>
-        </div>
 
-        {/* STEP 1: PROPERTY TYPE */}
-        {step === 1 && (
-          <section className="space-y-6">
-            <div className="text-center">
-              <h1 className="text-[26px] leading-tight font-bold tracking-[-0.02em] text-white sm:text-[31px]">
-                {t.onboardingTypeTitle}
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-neutral-400">
-                {t.onboardingTypeSubtitle}
-              </p>
-            </div>
-
-            <div className="space-y-2.5">
-              {propertyOptions.map((opt) => {
-                const Icon = opt.icon;
-                const active = propertyType === opt.type;
-                return (
-                  <button
-                    key={opt.type}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => selectPropertyType(opt.type)}
-                    className={cn(
-                      "flex min-h-[64px] w-full items-center gap-3.5 border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d4f56a]",
-                      active
-                        ? "border-[#d4f56a] bg-[#d4f56a]/[0.08]"
-                        : "border-white/14 bg-[#0b0d0c]/90 hover:border-white/30 hover:bg-white/[0.03]",
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        "grid size-9 shrink-0 place-items-center border",
-                        active
-                          ? "border-[#d4f56a]/50 bg-[#d4f56a]/15 text-[#d4f56a]"
-                          : "border-white/10 bg-white/[0.03] text-neutral-400",
-                      )}
-                    >
-                      <Icon className="size-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-sm font-semibold text-white">{opt.label}</div>
-                      <div className="mt-0.5 text-xs leading-snug text-neutral-400">{opt.desc}</div>
-                    </div>
-                    <div
-                      className={cn(
-                        "grid size-5 shrink-0 place-items-center border",
-                        active
-                          ? "border-[#d4f56a] bg-[#d4f56a] text-[#070808]"
-                          : "border-white/20 text-transparent",
-                      )}
-                    >
-                      <Check className="size-3.5 stroke-[2.5]" />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              className="flex h-12 w-full items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
-            >
-              <span>{t.onboardingContinue}</span>
-              <ArrowRight className="size-4" />
-            </button>
-          </section>
-        )}
-
-        {/* STEP 2: THANE LOCATION / BUILDING */}
-        {step === 2 && (
-          <section className="space-y-5">
-            <div className="text-center">
-              <h1 className="text-[26px] leading-tight font-bold tracking-[-0.02em] text-white sm:text-[31px]">
-                {t.onboardingLocTitle}
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-neutral-400">
-                {t.onboardingLocSubtitle}
-              </p>
-            </div>
-
-            <div className="space-y-2.5">
-              {/* Sharp Hairline Search Input */}
-              <div className="flex h-12 items-center gap-2.5 border border-white/15 bg-[#0c0e0d] px-3.5 transition-colors focus-within:border-[#d4f56a]">
-                <Search className="size-4 shrink-0 text-neutral-400" />
-                <input
-                  value={locQuery}
-                  onChange={(e) => setLocQuery(e.target.value)}
-                  placeholder={t.onboardingLocPlaceholder}
-                  aria-label={t.onboardingLocPlaceholder}
-                  className="w-full bg-transparent text-sm text-white outline-none placeholder:text-neutral-500"
-                />
-                {(searchingLoc || snappingLoc) && (
-                  <Loader2 className="size-4 shrink-0 animate-spin text-[#d4f56a]" />
-                )}
+          {/* STEP 1: PROPERTY TYPE */}
+          {step === 1 && (
+            <section className="flex shrink-0 flex-col gap-6 short:gap-4! tiny:gap-2.5!">
+              <div className="shrink-0 text-center">
+                <h1 className="text-[22px] leading-tight font-bold tracking-[-0.02em] text-white min-[400px]:text-[26px] sm:text-[31px] short:text-[22px]! tiny:text-lg!">
+                  {t.onboardingTypeTitle}
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-neutral-400 short:mt-1! short:text-[13px]! tiny:hidden">
+                  {t.onboardingTypeSubtitle}
+                </p>
               </div>
 
-              {/* GPS Location Row */}
-              <button
-                type="button"
-                onClick={handleUseMyLocation}
-                disabled={gpsLoading || snappingLoc}
-                className="flex h-11 w-full items-center justify-center gap-2 border border-white/14 bg-[#0b0d0c] px-4 text-xs font-semibold text-neutral-200 transition-colors hover:border-[#d4f56a]/60 hover:text-[#d4f56a] disabled:opacity-50"
-              >
-                {gpsLoading ? (
-                  <Loader2 className="size-3.5 animate-spin text-[#d4f56a]" />
-                ) : (
-                  <Compass className="size-3.5 text-[#d4f56a]" />
-                )}
-                <span>{gpsLoading ? t.locating : t.onboardingUseGps}</span>
-              </button>
-
-              {snappingLoc && (
-                <div className="border border-[#d4f56a]/30 bg-[#d4f56a]/[0.06] px-3.5 py-2 text-xs text-[#d4f56a]">
-                  {t.onboardingLocSnapping}
-                </div>
-              )}
-
-              {locNotice && (
-                <div className="border border-amber-400/35 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-200">
-                  {locNotice}
-                </div>
-              )}
-
-              {/* Search Results or Quick Thane Roofs */}
-              <div className="sr-scrollbar max-h-56 overflow-y-auto border border-white/12 bg-[#0b0d0c] divide-y divide-white/[0.07]">
-                {hasTypedQuery ? (
-                  <>
-                    {placeHits.map((p) => (
-                      <button
-                        key={`p-${p.id}`}
-                        type="button"
-                        onClick={() =>
-                          void snapCoordinatesToBuilding(p.lat, p.lng, p.name, p.address)
-                        }
-                        className="flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[#d4f56a]/[0.06]"
-                      >
-                        <MapPin className="size-4 shrink-0 text-[#d4f56a]" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-white">
-                            {p.name}
-                          </span>
-                          <span className="block truncate text-[11px] text-neutral-400">
-                            {p.address}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-
-                    {osmHits.map((b) => (
-                      <button
-                        key={`osm-${b.id}`}
-                        type="button"
-                        onClick={() => pickBuilding(b)}
-                        className="flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[#d4f56a]/[0.06]"
-                      >
-                        <Globe className="size-4 shrink-0 text-[#d4f56a]" />
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">
-                          {b.name}
-                        </span>
-                        <span className="shrink-0 text-xs text-neutral-400 tabular-nums">
-                          {fmt(b.footprint)} m²
-                        </span>
-                      </button>
-                    ))}
-
-                    {localMatches.map((b) => (
-                      <button
-                        key={`loc-${b.id}`}
-                        type="button"
-                        onClick={() => pickBuilding(b)}
-                        className="flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[#d4f56a]/[0.06]"
-                      >
-                        <Building2 className="size-4 shrink-0 text-neutral-400" />
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">
-                          {b.name}
-                        </span>
-                        <span className="shrink-0 text-xs text-neutral-400">
-                          {lang === "mr" ? b.localityMr : b.locality}
-                        </span>
-                      </button>
-                    ))}
-
-                    {placeHits.length === 0 &&
-                      osmHits.length === 0 &&
-                      localMatches.length === 0 && (
-                        <div className="px-3.5 py-4 text-center text-xs text-neutral-400">
-                          {searchingLoc ? t.searchingThane : t.noResults}
-                        </div>
-                      )}
-                  </>
-                ) : (
-                  <>
-                    <div className="px-3.5 py-2 text-[11px] font-semibold tracking-wider text-neutral-400 uppercase">
-                      {t.onboardingLocSuggested}
-                    </div>
-                    {suggestedRoofs.map((b) => {
-                      const active = activeBuilding?.id === b.id;
-                      return (
-                        <button
-                          key={b.id}
-                          type="button"
-                          onClick={() => pickBuilding(b)}
-                          className={cn(
-                            "flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors",
-                            active ? "bg-[#d4f56a]/[0.09]" : "hover:bg-white/[0.03]",
-                          )}
-                        >
-                          <Building2
-                            className={cn(
-                              "size-4 shrink-0",
-                              active ? "text-[#d4f56a]" : "text-neutral-400",
-                            )}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-medium text-white">
-                              {b.name}
-                            </span>
-                            <span className="block truncate text-[11px] text-neutral-400">
-                              {lang === "mr" ? b.localityMr : b.locality}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-xs text-neutral-400 tabular-nums">
-                            {fmt(b.footprint)} m²
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
-
-              {/* Active Selection Summary Strip */}
-              {activeBuilding && (
-                <div className="flex items-center justify-between gap-3 border border-[#d4f56a]/45 bg-[#d4f56a]/[0.06] px-3.5 py-2.5 text-xs">
-                  <div className="min-w-0">
-                    <span className="block text-[10px] font-semibold tracking-wider text-[#d4f56a] uppercase">
-                      {t.onboardingLocSelected}
-                    </span>
-                    <span className="mt-0.5 block truncate font-semibold text-white">
-                      {activeBuilding.name} ·{" "}
-                      {lang === "mr" ? activeBuilding.localityMr : activeBuilding.locality}
-                    </span>
-                  </div>
-                  <span className="shrink-0 font-semibold text-[#d4f56a] tabular-nums">
-                    {fmt(activeBuilding.footprint)} m²
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="flex h-12 shrink-0 items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
-              >
-                <ArrowLeft className="size-4" />
-                <span>{t.onboardingBack}</span>
-              </button>
-              <button
-                type="button"
-                disabled={!activeBuilding || snappingLoc}
-                onClick={() => setStep(3)}
-                className="flex h-12 flex-1 items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b] disabled:opacity-50"
-              >
-                <span>{t.onboardingContinue}</span>
-                <ArrowRight className="size-4" />
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* STEP 3: CURRENT MONTHLY ELECTRICITY BILL */}
-        {step === 3 && (
-          <section className="space-y-5">
-            <div className="text-center">
-              <h1 className="text-[26px] leading-tight font-bold tracking-[-0.02em] text-white sm:text-[31px]">
-                {t.onboardingBillTitle}
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-neutral-400">
-                {t.onboardingBillSubtitle}
-              </p>
-            </div>
-
-            <div className="space-y-3">
-              {/* Hairline Bill Numeric Box */}
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-medium text-neutral-400">
-                  {t.onboardingBillInputLabel}
-                </span>
-                <div className="flex h-14 items-center gap-2 border border-white/15 bg-[#0c0e0d] px-4 transition-colors focus-within:border-[#d4f56a]">
-                  <span className="text-xl font-bold text-[#d4f56a]">₹</span>
-                  <input
-                    type="number"
-                    min={500}
-                    max={25000000}
-                    step={500}
-                    value={billText}
-                    onChange={(e) => {
-                      setBillText(e.target.value);
-                      setUserEditedBill(true);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        finishOnboarding();
-                      }
-                    }}
-                    className="w-full bg-transparent text-2xl font-bold text-white outline-none tabular-nums placeholder:text-neutral-600"
-                  />
-                  <span className="shrink-0 text-xs font-medium text-neutral-400">
-                    {t.onboardingPerMonth}
-                  </span>
-                </div>
-              </label>
-
-              {/* Quick Bill Amount Buttons */}
-              <div className="grid grid-cols-4 gap-2">
-                {billPresets.map((preset) => {
-                  const active = Math.abs(parsedBill - preset) < 10;
+              <div className="space-y-2.5">
+                {propertyOptions.map((opt) => {
+                  const Icon = opt.icon;
+                  const active = propertyType === opt.type;
                   return (
                     <button
-                      key={preset}
+                      key={opt.type}
                       type="button"
-                      onClick={() => {
-                        setBillText(String(preset));
-                        setUserEditedBill(true);
-                      }}
+                      aria-pressed={active}
+                      onClick={() => selectPropertyType(opt.type)}
                       className={cn(
-                        "h-10 whitespace-nowrap border px-2 text-xs font-semibold tabular-nums transition-colors",
+                        "flex min-h-[64px] w-full items-center gap-3.5 border px-4 py-3 short:min-h-[54px]! short:py-2! tiny:min-h-[42px]! tiny:py-1.5! text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#d4f56a]",
                         active
-                          ? "border-[#d4f56a] bg-[#d4f56a]/15 text-[#d4f56a]"
-                          : "border-white/12 bg-[#0b0d0c] text-neutral-300 hover:border-white/30 hover:text-white",
+                          ? "border-[#d4f56a] bg-[#d4f56a]/[0.08]"
+                          : "border-white/14 bg-[#0b0d0c]/90 hover:border-white/30 hover:bg-white/[0.03]",
                       )}
                     >
-                      {fmtInrCompact(preset, lang)}
+                      <div
+                        className={cn(
+                          "grid size-9 shrink-0 place-items-center border",
+                          active
+                            ? "border-[#d4f56a]/50 bg-[#d4f56a]/15 text-[#d4f56a]"
+                            : "border-white/10 bg-white/[0.03] text-neutral-400",
+                        )}
+                      >
+                        <Icon className="size-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-semibold text-white">{opt.label}</div>
+                        <div className="mt-0.5 text-xs leading-snug text-neutral-400 tiny:hidden">
+                          {opt.desc}
+                        </div>
+                      </div>
+                      <div
+                        className={cn(
+                          "grid size-5 shrink-0 place-items-center border",
+                          active
+                            ? "border-[#d4f56a] bg-[#d4f56a] text-[#070808]"
+                            : "border-white/20 text-transparent",
+                        )}
+                      >
+                        <Check className="size-3.5 stroke-[2.5]" />
+                      </div>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Instant Real Solar Preview Grid */}
-              {previewScenario && activeBuilding && (
-                <div className="border border-white/14 bg-[#0b0d0c]">
-                  <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 text-[11px]">
-                    <span className="font-semibold tracking-wider text-neutral-400 uppercase">
-                      {t.onboardingBillPreviewTitle}
-                    </span>
-                    <span className="truncate font-medium text-white">{activeBuilding.name}</span>
-                  </div>
-                  <div className="grid grid-cols-2 divide-x divide-y divide-white/10">
-                    <div className="p-3">
-                      <span className="block text-[11px] text-neutral-400">
-                        {t.monthlyBillDrop}
-                      </span>
-                      <span className="mt-1 block text-base font-bold text-[#d4f56a] tabular-nums">
-                        −{fmtInrCompact(previewScenario.monthlySavings, lang)}
-                        {t.onboardingPerMonth}
-                      </span>
-                    </div>
-                    <div className="p-3">
-                      <span className="block text-[11px] text-neutral-400">
-                        {t.recommendedSolarLabel}
-                      </span>
-                      <span className="mt-1 block text-base font-bold text-white tabular-nums">
-                        {previewScenario.systemKw} kW{" "}
-                        <span className="text-xs font-medium text-neutral-400">
-                          ({previewScenario.recommendedPanels} {t.panels})
-                        </span>
-                      </span>
-                    </div>
-                    <div className="p-3">
-                      <span className="block text-[11px] text-neutral-400">{t.estNetCost}</span>
-                      <span className="mt-1 block text-sm font-bold text-white tabular-nums">
-                        {fmtInrCompact(previewScenario.netCost, lang)}
-                      </span>
-                    </div>
-                    <div className="p-3">
-                      <span className="block text-[11px] text-neutral-400">{t.freePowerAfter}</span>
-                      <span className="mt-1 block text-sm font-bold text-white tabular-nums">
-                        {previewScenario.paybackYears > 0
-                          ? `${fmt(previewScenario.paybackYears, 1)} ${t.years}`
-                          : "—"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className="flex h-12 shrink-0 items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
+                className="flex h-12 shrink-0 tiny:h-10! w-full items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
               >
-                <ArrowLeft className="size-4" />
-                <span>{t.onboardingBack}</span>
-              </button>
-              <button
-                type="button"
-                onClick={finishOnboarding}
-                className="flex h-12 flex-1 items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b]"
-              >
-                <span>{t.onboardingLaunch}</span>
+                <span>{t.onboardingContinue}</span>
                 <ArrowRight className="size-4" />
               </button>
-            </div>
-          </section>
-        )}
+            </section>
+          )}
+
+          {/* STEP 2: THANE LOCATION / BUILDING */}
+          {step === 2 && (
+            <section className="flex min-h-0 flex-col gap-5 short:gap-3.5! tiny:gap-2.5!">
+              <div className="shrink-0 text-center">
+                <h1 className="text-[22px] leading-tight font-bold tracking-[-0.02em] text-white min-[400px]:text-[26px] sm:text-[31px] short:text-[22px]! tiny:text-lg!">
+                  {t.onboardingLocTitle}
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-neutral-400 short:mt-1! short:text-[13px]! tiny:hidden">
+                  {t.onboardingLocSubtitle}
+                </p>
+              </div>
+
+              <div className="flex min-h-0 flex-col gap-2.5">
+                {/* Sharp Hairline Search Input */}
+                <div className="flex h-12 shrink-0 tiny:h-10! items-center gap-2.5 border border-white/15 bg-[#0c0e0d] px-3.5 transition-colors focus-within:border-[#d4f56a]">
+                  <Search className="size-4 shrink-0 text-neutral-400" />
+                  <input
+                    value={locQuery}
+                    onChange={(e) => setLocQuery(e.target.value)}
+                    placeholder={t.onboardingLocPlaceholder}
+                    aria-label={t.onboardingLocPlaceholder}
+                    className="w-full bg-transparent text-sm text-white outline-none placeholder:text-neutral-500"
+                  />
+                  {(searchingLoc || snappingLoc) && (
+                    <Loader2 className="size-4 shrink-0 animate-spin text-[#d4f56a]" />
+                  )}
+                </div>
+
+                {/* GPS Location Row */}
+                <button
+                  type="button"
+                  onClick={handleUseMyLocation}
+                  disabled={gpsLoading || snappingLoc}
+                  className="flex h-11 w-full shrink-0 items-center tiny:h-9! justify-center gap-2 border border-white/14 bg-[#0b0d0c] px-4 text-xs font-semibold text-neutral-200 transition-colors hover:border-[#d4f56a]/60 hover:text-[#d4f56a] disabled:opacity-50"
+                >
+                  {gpsLoading ? (
+                    <Loader2 className="size-3.5 animate-spin text-[#d4f56a]" />
+                  ) : (
+                    <Compass className="size-3.5 text-[#d4f56a]" />
+                  )}
+                  <span>{gpsLoading ? t.locating : t.onboardingUseGps}</span>
+                </button>
+
+                {snappingLoc && (
+                  <div className="border border-[#d4f56a]/30 bg-[#d4f56a]/[0.06] px-3.5 py-2 text-xs text-[#d4f56a]">
+                    {t.onboardingLocSnapping}
+                  </div>
+                )}
+
+                {locNotice && (
+                  <div className="border border-amber-400/35 bg-amber-400/10 px-3.5 py-2 text-xs text-amber-200">
+                    {locNotice}
+                  </div>
+                )}
+
+                {/* Search Results or Quick Thane Roofs */}
+                <div className="sr-scrollbar max-h-56 min-h-24 shrink overflow-y-auto tiny:min-h-14! border border-white/12 bg-[#0b0d0c] divide-y divide-white/[0.07]">
+                  {hasTypedQuery ? (
+                    <>
+                      {placeHits.map((p) => (
+                        <button
+                          key={`p-${p.id}`}
+                          type="button"
+                          onClick={() =>
+                            void snapCoordinatesToBuilding(p.lat, p.lng, p.name, p.address)
+                          }
+                          className="flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[#d4f56a]/[0.06]"
+                        >
+                          <MapPin className="size-4 shrink-0 text-[#d4f56a]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-medium text-white">
+                              {p.name}
+                            </span>
+                            <span className="block truncate text-[11px] text-neutral-400">
+                              {p.address}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+
+                      {osmHits.map((b) => (
+                        <button
+                          key={`osm-${b.id}`}
+                          type="button"
+                          onClick={() => pickBuilding(b)}
+                          className="flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[#d4f56a]/[0.06]"
+                        >
+                          <Globe className="size-4 shrink-0 text-[#d4f56a]" />
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">
+                            {b.name}
+                          </span>
+                          <span className="shrink-0 text-xs text-neutral-400 tabular-nums">
+                            {fmt(b.footprint)} m²
+                          </span>
+                        </button>
+                      ))}
+
+                      {localMatches.map((b) => (
+                        <button
+                          key={`loc-${b.id}`}
+                          type="button"
+                          onClick={() => pickBuilding(b)}
+                          className="flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-[#d4f56a]/[0.06]"
+                        >
+                          <Building2 className="size-4 shrink-0 text-neutral-400" />
+                          <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">
+                            {b.name}
+                          </span>
+                          <span className="shrink-0 text-xs text-neutral-400">
+                            {lang === "mr" ? b.localityMr : b.locality}
+                          </span>
+                        </button>
+                      ))}
+
+                      {placeHits.length === 0 &&
+                        osmHits.length === 0 &&
+                        localMatches.length === 0 && (
+                          <div className="px-3.5 py-4 text-center text-xs text-neutral-400">
+                            {searchingLoc ? t.searchingThane : t.noResults}
+                          </div>
+                        )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="px-3.5 py-2 text-[11px] font-semibold tracking-wider text-neutral-400 uppercase">
+                        {t.onboardingLocSuggested}
+                      </div>
+                      {suggestedRoofs.map((b) => {
+                        const active = activeBuilding?.id === b.id;
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => pickBuilding(b)}
+                            className={cn(
+                              "flex min-h-[48px] w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors",
+                              active ? "bg-[#d4f56a]/[0.09]" : "hover:bg-white/[0.03]",
+                            )}
+                          >
+                            <Building2
+                              className={cn(
+                                "size-4 shrink-0",
+                                active ? "text-[#d4f56a]" : "text-neutral-400",
+                              )}
+                            />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium text-white">
+                                {b.name}
+                              </span>
+                              <span className="block truncate text-[11px] text-neutral-400">
+                                {lang === "mr" ? b.localityMr : b.locality}
+                              </span>
+                            </span>
+                            <span className="shrink-0 text-xs text-neutral-400 tabular-nums">
+                              {fmt(b.footprint)} m²
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+
+                {/* Active Selection Summary Strip */}
+                {activeBuilding && (
+                  <div className="flex items-center justify-between gap-3 border border-[#d4f56a]/45 bg-[#d4f56a]/[0.06] px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-semibold tracking-wider text-[#d4f56a] uppercase">
+                        {t.onboardingLocSelected}
+                      </span>
+                      <span className="mt-0.5 block truncate font-semibold text-white">
+                        {activeBuilding.name} ·{" "}
+                        {lang === "mr" ? activeBuilding.localityMr : activeBuilding.locality}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-semibold text-[#d4f56a] tabular-nums">
+                      {fmt(activeBuilding.footprint)} m²
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="flex h-12 shrink-0 tiny:h-10! shrink-0 items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
+                >
+                  <ArrowLeft className="size-4" />
+                  <span>{t.onboardingBack}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!activeBuilding || snappingLoc}
+                  onClick={() => setStep(3)}
+                  className="flex h-12 shrink-0 tiny:h-10! flex-1 items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b] disabled:opacity-50"
+                >
+                  <span>{t.onboardingContinue}</span>
+                  <ArrowRight className="size-4" />
+                </button>
+              </div>
+            </section>
+          )}
+
+          {/* STEP 3: CURRENT MONTHLY ELECTRICITY BILL */}
+          {step === 3 && (
+            <section className="flex min-h-0 flex-col gap-5 short:gap-3.5! tiny:gap-2.5!">
+              <div className="shrink-0 text-center">
+                <h1 className="text-[22px] leading-tight font-bold tracking-[-0.02em] text-white min-[400px]:text-[26px] sm:text-[31px] short:text-[22px]! tiny:text-lg!">
+                  {t.onboardingBillTitle}
+                </h1>
+                <p className="mt-2 text-sm leading-relaxed text-neutral-400 short:mt-1! short:text-[13px]! tiny:hidden">
+                  {t.onboardingBillSubtitle}
+                </p>
+              </div>
+
+              <div className="space-y-3 short:space-y-2!">
+                {/* Hairline Bill Numeric Box */}
+                <label className="block">
+                  <span className="mb-1.5 block text-xs font-medium text-neutral-400">
+                    {t.onboardingBillInputLabel}
+                  </span>
+                  <div className="flex h-14 items-center gap-2 short:h-12! tiny:h-10! border border-white/15 bg-[#0c0e0d] px-4 transition-colors focus-within:border-[#d4f56a]">
+                    <span className="text-xl font-bold text-[#d4f56a]">₹</span>
+                    <input
+                      type="number"
+                      min={500}
+                      max={25000000}
+                      step={500}
+                      value={billText}
+                      onChange={(e) => {
+                        setBillText(e.target.value);
+                        setUserEditedBill(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          finishOnboarding();
+                        }
+                      }}
+                      className="w-full bg-transparent text-2xl short:text-xl! font-bold text-white outline-none tabular-nums placeholder:text-neutral-600"
+                    />
+                    <span className="shrink-0 text-xs font-medium text-neutral-400">
+                      {t.onboardingPerMonth}
+                    </span>
+                  </div>
+                </label>
+
+                {/* Quick Bill Amount Buttons */}
+                <div className="grid grid-cols-4 gap-2">
+                  {billPresets.map((preset) => {
+                    const active = Math.abs(parsedBill - preset) < 10;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setBillText(String(preset));
+                          setUserEditedBill(true);
+                        }}
+                        className={cn(
+                          "h-10 whitespace-nowrap border px-1 text-xs font-semibold tabular-nums transition-colors tiny:h-8! sm:px-2",
+                          active
+                            ? "border-[#d4f56a] bg-[#d4f56a]/15 text-[#d4f56a]"
+                            : "border-white/12 bg-[#0b0d0c] text-neutral-300 hover:border-white/30 hover:text-white",
+                        )}
+                      >
+                        {fmtInrCompact(preset, lang)}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Instant Real Solar Preview Grid */}
+                {previewScenario && activeBuilding && (
+                  <div className="border border-white/14 bg-[#0b0d0c]">
+                    <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-2 text-[11px]">
+                      <span className="font-semibold tracking-wider text-neutral-400 uppercase">
+                        {t.onboardingBillPreviewTitle}
+                      </span>
+                      <span className="truncate font-medium text-white">{activeBuilding.name}</span>
+                    </div>
+                    <div className="grid grid-cols-2 divide-x divide-y divide-white/10 tiny:sm:grid-cols-4!">
+                      <div className="p-3 short:p-2!">
+                        <span className="block text-[11px] text-neutral-400">
+                          {t.monthlyBillDrop}
+                        </span>
+                        <span className="mt-1 block text-base font-bold text-[#d4f56a] tabular-nums">
+                          −{fmtInrCompact(previewScenario.monthlySavings, lang)}
+                          {t.onboardingPerMonth}
+                        </span>
+                      </div>
+                      <div className="p-3 short:p-2!">
+                        <span className="block text-[11px] text-neutral-400">
+                          {t.recommendedSolarLabel}
+                        </span>
+                        <span className="mt-1 block text-base font-bold text-white tabular-nums">
+                          {previewScenario.systemKw} kW{" "}
+                          <span className="text-xs font-medium text-neutral-400">
+                            ({previewScenario.recommendedPanels} {t.panels})
+                          </span>
+                        </span>
+                      </div>
+                      <div className="p-3 short:p-2!">
+                        <span className="block text-[11px] text-neutral-400">{t.estNetCost}</span>
+                        <span className="mt-1 block text-sm font-bold text-white tabular-nums">
+                          {fmtInrCompact(previewScenario.netCost, lang)}
+                        </span>
+                      </div>
+                      <div className="p-3 short:p-2!">
+                        <span className="block text-[11px] text-neutral-400">
+                          {t.freePowerAfter}
+                        </span>
+                        <span className="mt-1 block text-sm font-bold text-white tabular-nums">
+                          {previewScenario.paybackYears > 0
+                            ? `${fmt(previewScenario.paybackYears, 1)} ${t.years}`
+                            : "—"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="flex h-12 shrink-0 tiny:h-10! shrink-0 items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
+                >
+                  <ArrowLeft className="size-4" />
+                  <span>{t.onboardingBack}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={finishOnboarding}
+                  className="flex h-12 shrink-0 tiny:h-10! flex-1 items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b]"
+                >
+                  <span>{t.onboardingLaunch}</span>
+                  <ArrowRight className="size-4" />
+                </button>
+              </div>
+            </section>
+          )}
+        </div>
       </main>
     </div>
   );

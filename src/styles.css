@@ -10,6 +10,9 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
+/* Low screens (laptops, landscape phones): tighten layouts so they fit without scrolling. */
+@custom-variant short (@media (max-height: 700px));
+@custom-variant tiny (@media (max-height: 480px));
 
 /*
  * Design system definition.
