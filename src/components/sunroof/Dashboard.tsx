@@ -10,20 +10,17 @@ import {
   Building2,
   Check,
   ChevronUp,
-  Clock,
   FileDown,
   Focus,
   Globe,
   HelpCircle,
   Layers,
   LayoutGrid,
-  Leaf,
   Loader2,
   Map as MapIcon,
   MapPin,
   Maximize,
   Minus,
-  PiggyBank,
   Plus,
   RotateCw,
   Scan,
@@ -32,10 +29,8 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
-  TrendingUp,
-  Wallet,
-  Zap,
 } from "lucide-react";
+import { Icon3d, type Icon3dName } from "./Icon3d";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -1162,22 +1157,22 @@ function DashboardContent() {
 
                   <div className="space-y-1.5 border-b border-border pb-2.5 text-xs">
                     <InsightRow
-                      icon={Sun}
+                      icon="sun"
                       label={t.insightSunshine}
                       value={fmt(sunshineHours)}
                       accent
                     />
                     <InsightRow
-                      icon={Maximize}
+                      icon="roofArea"
                       label={t.insightRoofArea}
                       value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)} m²`}
                     />
                     <InsightRow
-                      icon={LayoutGrid}
+                      icon="panel"
                       label={t.insightMaxPanels}
                       value={`${fmt(res.maxPanels)} (${fmt((res.maxPanels * res.panelWatt) / 1000, 1)} kW)`}
                     />
-                    <InsightRow icon={Leaf} label={t.insightCo2} value={fmt(res.co2)} />
+                    <InsightRow icon="leaf" label={t.insightCo2} value={fmt(res.co2)} />
                   </div>
 
                   <div className="rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs">
@@ -1237,14 +1232,14 @@ function DashboardContent() {
                       title={t.panelCountGauge}
                       pct={res.maxPanels > 0 ? (res.panels / res.maxPanels) * 100 : 0}
                       value={`${res.panels}/${res.maxPanels}`}
-                      icon={LayoutGrid}
+                      icon="panel"
                       tone="lime"
                     />
                     <GaugeCard
                       title={t.energyOutputGauge}
                       pct={Math.min(100, res.billCover * 100)}
                       value={`${fmt(res.yearlyKwh)} ${t.unitsUnit}`}
-                      icon={Zap}
+                      icon="bolt"
                       tone="emerald"
                     />
                   </div>
@@ -1554,22 +1549,18 @@ function DashboardContent() {
 
                   <div className="grid grid-cols-2 gap-2">
                     <Stat
-                      icon={Wallet}
+                      icon="wallet"
                       label={t.annualSavings}
                       value={fmtInrCompact(res.annualSavings, lang)}
                     />
                     <Stat
-                      icon={Clock}
+                      icon="clock"
                       label={t.payback}
                       value={`${fmt(res.payback, 1)} ${t.years}`}
                     />
+                    <Stat icon="piggy" label={t.netCost} value={fmtInrCompact(res.netCost, lang)} />
                     <Stat
-                      icon={PiggyBank}
-                      label={t.netCost}
-                      value={fmtInrCompact(res.netCost, lang)}
-                    />
-                    <Stat
-                      icon={TrendingUp}
+                      icon="growth"
                       label={t.net25}
                       value={fmtInrCompact(res.cumulative[25] ?? 0, lang)}
                     />
@@ -2026,12 +2017,12 @@ function LayerDockButton({
 }
 
 function InsightRow({
-  icon: Icon,
+  icon,
   label,
   value,
   accent,
 }: {
-  icon: typeof Sun;
+  icon: Icon3dName;
   label: string;
   value: string;
   accent?: boolean;
@@ -2039,9 +2030,7 @@ function InsightRow({
   return (
     <div className="flex items-center justify-between gap-2">
       <span className="flex items-center gap-2 text-muted-foreground">
-        <Icon
-          className={cn("size-3.5 shrink-0", accent ? "text-primary" : "text-muted-foreground")}
-        />
+        <Icon3d name={icon} className={cn("size-5", !accent && "opacity-90")} />
         <span className="truncate">{label}</span>
       </span>
       <span className="font-bold tabular-nums text-foreground">{value}</span>
@@ -2053,13 +2042,13 @@ function GaugeCard({
   title,
   pct,
   value,
-  icon: Icon,
+  icon,
   tone,
 }: {
   title: string;
   pct: number;
   value: string;
-  icon: typeof Sun;
+  icon: Icon3dName;
   tone: "lime" | "emerald";
 }) {
   const clamped = Math.max(0, Math.min(100, pct));
@@ -2086,20 +2075,18 @@ function GaugeCard({
             )}
           />
         </svg>
-        <Icon
-          className={cn("absolute size-4", tone === "lime" ? "text-primary" : "text-foreground")}
-        />
+        <Icon3d name={icon} className="absolute size-8" />
       </div>
       <span className="text-xs font-extrabold tabular-nums text-foreground">{value}</span>
     </div>
   );
 }
 
-function Stat({ icon: Icon, label, value }: { icon: typeof Sun; label: string; value: string }) {
+function Stat({ icon, label, value }: { icon: Icon3dName; label: string; value: string }) {
   return (
     <div className="rounded-xl border border-border bg-background/45 p-2.5">
       <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-        <Icon className="size-3" />
+        <Icon3d name={icon} className="size-5" />
         <span className="truncate">{label}</span>
       </div>
       <div className="mt-1 text-sm font-bold tabular-nums text-foreground">{value}</div>

@@ -6,13 +6,12 @@ import {
   Check,
   Compass,
   Globe,
-  Home,
   Loader2,
   MapPin,
   Search,
-  Store,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Icon3d, type Icon3dName } from "./Icon3d";
 import { fmt, fmtInrCompact } from "@/lib/i18n";
 import { lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
 import {
@@ -561,25 +560,25 @@ export function OnboardingFlow({
     type: BuildingType;
     label: string;
     desc: string;
-    icon: typeof Home;
+    icon: Icon3dName;
   }> = [
     {
       type: "residential",
       label: t.residential,
       desc: t.onboardingTypeResidentialDesc,
-      icon: Home,
+      icon: "home",
     },
     {
       type: "society",
       label: t.society,
       desc: t.onboardingTypeSocietyDesc,
-      icon: Building2,
+      icon: "society",
     },
     {
       type: "commercial",
       label: t.commercial,
       desc: t.onboardingTypeCommercialDesc,
-      icon: Store,
+      icon: "shop",
     },
   ];
 
@@ -688,7 +687,6 @@ export function OnboardingFlow({
 
               <div className="space-y-2.5">
                 {propertyOptions.map((opt) => {
-                  const Icon = opt.icon;
                   const active = propertyType === opt.type;
                   return (
                     <button
@@ -703,16 +701,13 @@ export function OnboardingFlow({
                           : "border-white/14 bg-[#0b0d0c]/90 hover:border-white/30 hover:bg-white/[0.03]",
                       )}
                     >
-                      <div
+                      <Icon3d
+                        name={opt.icon}
                         className={cn(
-                          "grid size-9 shrink-0 place-items-center border",
-                          active
-                            ? "border-[#d4f56a]/50 bg-[#d4f56a]/15 text-[#d4f56a]"
-                            : "border-white/10 bg-white/[0.03] text-neutral-400",
+                          "size-12 transition-[filter,transform] duration-200 short:size-10! tiny:size-8!",
+                          active ? "scale-105" : "opacity-85",
                         )}
-                      >
-                        <Icon className="size-4" />
-                      </div>
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-semibold text-white">{opt.label}</div>
                         <div className="mt-0.5 text-xs leading-snug text-neutral-400 tiny:hidden">
