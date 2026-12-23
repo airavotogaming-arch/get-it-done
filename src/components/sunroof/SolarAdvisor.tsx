@@ -31,6 +31,7 @@ import type { Building, Inputs, Result, RoofPanelFit } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
 import { AiThinkingWave } from "./LoadingHud";
+import { AiBotIcon } from "./AiBotIcon";
 import { ChatTools, AttachmentPreviews } from "./ChatTools";
 import { ChatEstimateCards } from "./ChatEstimateCards";
 import {
@@ -388,14 +389,20 @@ export function SolarAdvisor({
       >
         <div className="flex min-w-0 items-center gap-2.5">
           {!isFull && (
-            <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
-              <Sparkles className="size-4" />
-            </span>
+            <AiBotIcon
+              state={
+                chatSpeech.listening ? "listening" : streaming || auditing ? "thinking" : "idle"
+              }
+              className="size-9"
+            />
           )}
           {isFull && (
-            <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[#d4f56a]/40 bg-[#d4f56a]/15 text-[#d4f56a]">
-              <Sparkles className="size-4" />
-            </span>
+            <AiBotIcon
+              state={
+                chatSpeech.listening ? "listening" : streaming || auditing ? "thinking" : "idle"
+              }
+              className="size-11"
+            />
           )}
           <div className="min-w-0">
             <h3

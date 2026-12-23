@@ -475,6 +475,134 @@
   animation: sr-tick-draw 420ms ease-out 320ms forwards;
 }
 
+@keyframes sr-bot-float {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-1.2deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(1.4deg);
+  }
+}
+
+@keyframes sr-bot-float-fast {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(-2.5deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(2.5deg);
+  }
+}
+
+@keyframes sr-bot-ring-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(0.84);
+    opacity: 0.58;
+  }
+}
+
+@keyframes sr-bot-arm-left {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(10deg) translateY(-3px);
+  }
+}
+
+@keyframes sr-bot-arm-right {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0px);
+  }
+  50% {
+    transform: rotate(-10deg) translateY(-3px);
+  }
+}
+
+@keyframes sr-bot-arm-wave {
+  0%,
+  100% {
+    transform: rotate(-6deg) translateY(-1px);
+  }
+  50% {
+    transform: rotate(-28deg) translateY(-7px);
+  }
+}
+
+@keyframes sr-bot-dot-wave {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1);
+    opacity: 0.9;
+  }
+  35% {
+    transform: translateY(-4.5px) scale(1.18);
+    opacity: 1;
+  }
+}
+
+@keyframes sr-bot-dot-listen {
+  0%,
+  100% {
+    transform: scaleY(0.75);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scaleY(2.15);
+    opacity: 1;
+  }
+}
+
+.sr-bot-body {
+  transform-origin: 60px 48px;
+  animation: sr-bot-float 3.1s ease-in-out infinite;
+}
+
+.sr-bot-ring {
+  transform-origin: 60px 103px;
+  animation: sr-bot-ring-pulse 3.1s ease-in-out infinite;
+}
+
+.sr-bot-arm-left {
+  transform-origin: 18px 46px;
+  animation: sr-bot-arm-left 2.8s ease-in-out infinite;
+}
+
+.sr-bot-arm-right {
+  transform-origin: 102px 46px;
+  animation: sr-bot-arm-right 2.8s ease-in-out infinite;
+}
+
+.sr-bot-root:hover .sr-bot-arm-right {
+  animation: sr-bot-arm-wave 520ms ease-in-out infinite;
+}
+
+.sr-bot-thinking .sr-bot-body {
+  animation: sr-bot-float-fast 1.25s ease-in-out infinite;
+}
+
+.sr-bot-thinking .sr-bot-ring,
+.sr-bot-listening .sr-bot-ring {
+  animation: sr-bot-ring-pulse 1.25s ease-in-out infinite;
+  filter: drop-shadow(0 0 6px rgba(182, 240, 42, 0.55));
+}
+
+.sr-bot-dot-wave {
+  animation: sr-bot-dot-wave 900ms ease-in-out infinite;
+}
+
+.sr-bot-dot-listen {
+  animation: sr-bot-dot-listen 650ms ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sr-tick-pop,
   .sr-tick-draw {
@@ -486,7 +614,13 @@
   .sr-ai-wave-bar,
   .sr-radar-sweep,
   .sr-sonar-ring,
-  .sr-scanline {
-    animation: none;
+  .sr-scanline,
+  .sr-bot-body,
+  .sr-bot-ring,
+  .sr-bot-arm-left,
+  .sr-bot-arm-right,
+  .sr-bot-dot-wave,
+  .sr-bot-dot-listen {
+    animation: none !important;
   }
 }
