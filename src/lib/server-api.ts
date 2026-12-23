@@ -62,6 +62,9 @@ const AdvisorContextSchema = z
     sunshineHoursPerYear: z.number().nonnegative().optional(),
     meanTempC: z.number().optional(),
     yearLabel: z.string().max(20).optional(),
+    dcrRequired: z.boolean().optional(),
+    subsidyEligibleKw: z.number().nonnegative().optional(),
+    estimatedSanctionedLoadKw: z.number().nonnegative().optional(),
   })
   .optional();
 
@@ -293,6 +296,7 @@ function buildAdvisorSystemPrompt(
         `- Electricity output: ${Math.round(context.yearlyKwh)} kWh/year (~${(context.dailyKwh ?? context.yearlyKwh / 365).toFixed(1)} kWh/day, ~${(context.perPanelDailyKwh ?? 2.1).toFixed(2)} kWh/panel/day)`,
         `- Bill & Savings: Monthly bill ₹${Math.round(context.monthlyBillInr)} (tariff ₹${context.tariffInrPerKwh}/kWh) | ${Math.round(context.billCoverPct)}% bill covered | Annual savings ₹${Math.round(context.annualSavingsInr)}`,
         `- Financials: Gross ₹${Math.round(context.grossCostInr)} | Subsidy ₹${Math.round(context.subsidyInr)} | Net ₹${Math.round(context.netCostInr)} | Payback ${context.paybackYears.toFixed(1)} yrs | 25-yr net ₹${Math.round(context.net25YearInr)}`,
+        `- Subsidy eligibility: ${context.buildingType === "commercial" ? "Commercial (₹0 central PM Surya Ghar subsidy)" : `Eligible up to ${(context.subsidyEligibleKw ?? Math.min(context.systemKw, context.buildingType === "society" ? 500 : 3)).toFixed(1)} kW (${context.dcrRequired === false ? "check DCR rule" : "DCR Made-in-India panels required"})`}${context.estimatedSanctionedLoadKw ? ` | Est. MSEDCL load ~${context.estimatedSanctionedLoadKw.toFixed(1)} kW` : ""}`,
       ].join("\n")
     : "General Thane, Maharashtra rooftop solar context (MSEDCL net metering, PM Surya Ghar subsidy, Konkan monsoon).";
 
@@ -302,7 +306,10 @@ function buildAdvisorSystemPrompt(
     "Rules:",
     "- Show clear calculation reasoning using ONLY the exact numbers provided below (never invent conflicting areas or costs).",
     "- Explain *why* panels fit where they do (19.2°N Thane latitude -> ~18–20° South-facing tilt, parapet setback, row spacing) and *how* electricity is generated per day/month.",
-    "- Keep answers concise, structured, and directly useful (under 180 words unless asked for more). No raw HTML.",
+    "- When users ask how to apply for PM Surya Ghar subsidy or visit the government website, ALWAYS give the official portal URL https://pmsuryaghar.gov.in/ and remind them to verify the .gov.in domain before sharing OTP or bank details.",
+    "- Give clear Maharashtra / MSEDCL Thane steps: (1) Register at https://pmsuryaghar.gov.in/ with State: Maharashtra, DISCOM: MSEDCL, 12-digit consumer number, mobile & email; (2) Apply for rooftop solar & get technical feasibility approval; (3) Select an empaneled vendor & install DCR (Made in India) modules; (4) Submit plant details & apply for MSEDCL net meter inspection/commissioning; (5) Upload cancelled cheque/bank details on the portal for DBT subsidy credit (Residential: ₹30,000/kW first 2 kW + ₹18,000 for 3rd kW, cap ₹78,000; Housing Society GHS/RWA common meter: ₹18,000/kW up to 500 kW; Commercial: ₹0 central subsidy — note net metering & CA advice on accelerated depreciation). Mention required docs: latest MSEDCL bill, Aadhaar/ID, property proof, bank passbook/cancelled cheque. Note estimates require site survey & confirming latest portal rules.",
+    "- When asked about ROI, Cash vs Solar Loan (EMI), explain payback, monthly savings vs EMI cashflow, and total 25-yr net profit clearly.",
+    "- Keep answers concise, structured, and directly useful (under 240 words unless asked for detailed steps). No raw HTML.",
     "",
     dataBlock,
   ].join("\n");

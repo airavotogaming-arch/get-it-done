@@ -33,6 +33,9 @@ export interface SolarAdvisorContext {
   sunshineHoursPerYear?: number | undefined;
   meanTempC?: number | undefined;
   yearLabel?: string | undefined;
+  dcrRequired?: boolean | undefined;
+  subsidyEligibleKw?: number | undefined;
+  estimatedSanctionedLoadKw?: number | undefined;
 }
 
 export interface SolarResearchResult {

@@ -4,10 +4,12 @@ import {
   DEFAULT_CONFIG,
   MAPDWELL_COLORS,
   MAX_MONTHLY_BILL_INR,
+  ROI_DEFAULTS,
   assessSolarTier,
   billPresetsForType,
   buildingsToGeoJson,
   calc,
+  calcSolarRoi,
   createPinnedThaneBuilding,
   defaultBillForType,
   defaultInputs,
@@ -390,5 +392,63 @@ describe("panel placement", () => {
     const decimalScenario = estimateBillScenario(b, 7900.4, baseInp, DEFAULT_CONFIG);
     expect(decimalScenario.currentMonthlyBill).toBe(7900);
     expect(decimalScenario.monthlySavings + decimalScenario.newMonthlyBill).toBe(7900);
+  });
+
+  it("calculates cash and loan ROI consistently with calc() and handles edge cases", () => {
+    const b = building("residential", 450);
+    const baseInp = defaultInputs(b, DEFAULT_CONFIG);
+    const res = calc(b, { ...baseInp, bill: 7900 }, DEFAULT_CONFIG);
+
+    const cash = calcSolarRoi(res, { mode: "cash" }, DEFAULT_CONFIG);
+    expect(cash.mode).toBe("cash");
+    expect(cash.upfrontCash).toBe(Math.round(res.netCost));
+    expect(cash.loanPrincipal).toBe(0);
+    expect(cash.monthlyEmi).toBe(0);
+    expect(cash.totalInterest).toBe(0);
+    expect(cash.netProfit25Yr).toBeCloseTo(res.cumulative[25] ?? 0, -2);
+    expect(cash.breakEvenYear).toBe(res.breakEvenYear);
+    expect(cash.totalRoiPct).toBeGreaterThan(0);
+    expect(cash.annualizedRoiPct).toBeGreaterThan(0);
+    expect(cash.cumulativeCashflow).toHaveLength(26);
+
+    const loan = calcSolarRoi(
+      res,
+      {
+        mode: "loan",
+        downPaymentPct: ROI_DEFAULTS.downPaymentPct,
+        interestRatePct: ROI_DEFAULTS.interestRatePct,
+        tenureYears: ROI_DEFAULTS.tenureYears,
+        tariffEscalationPct: ROI_DEFAULTS.tariffEscalationPct,
+      },
+      DEFAULT_CONFIG,
+    );
+    expect(loan.mode).toBe("loan");
+    expect(loan.upfrontCash).toBeLessThan(cash.upfrontCash);
+    expect(loan.loanPrincipal).toBeGreaterThan(0);
+    expect(loan.monthlyEmi).toBeGreaterThan(0);
+    expect(loan.totalInterest).toBeGreaterThan(0);
+    expect(loan.netProfit25Yr).toBeLessThan(cash.netProfit25Yr);
+    expect(loan.monthlyCashflowAfterLoan).toBe(res.monthlySavings);
+
+    const zeroInterest = calcSolarRoi(
+      res,
+      { mode: "loan", downPaymentPct: 0, interestRatePct: 0, tenureYears: 5 },
+      DEFAULT_CONFIG,
+    );
+    expect(zeroInterest.totalInterest).toBe(0);
+    expect(zeroInterest.totalLoanPaid).toBeCloseTo(zeroInterest.loanPrincipal, -1);
+
+    const higherEsc = calcSolarRoi(res, { mode: "cash", tariffEscalationPct: 6 }, DEFAULT_CONFIG);
+    expect(higherEsc.totalSavings25Yr).toBeGreaterThan(cash.totalSavings25Yr);
+
+    const zeroCost = calcSolarRoi(
+      { netCost: 0, annualSavings: 0, monthlySavings: 0, yearlySavings: [] },
+      { mode: "loan", downPaymentPct: 20, interestRatePct: 8.5, tenureYears: 5 },
+      DEFAULT_CONFIG,
+    );
+    expect(zeroCost.totalRoiPct).toBe(0);
+    expect(zeroCost.annualizedRoiPct).toBe(0);
+    expect(zeroCost.monthlyEmi).toBe(0);
+    expect(zeroCost.breakEvenYear).toBe(0);
   });
 });

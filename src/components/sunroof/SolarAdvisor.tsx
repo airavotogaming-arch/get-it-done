@@ -7,6 +7,7 @@ import {
   CloudRain,
   Copy,
   IndianRupee,
+  Landmark,
   LayoutGrid,
   Loader2,
   Plus,
@@ -47,6 +48,8 @@ interface SolarAdvisorProps {
   onClose?: (() => void) | undefined;
   closeLabel?: string | undefined;
   headerAction?: React.ReactNode | undefined;
+  initialPrompt?: string | null | undefined;
+  onInitialPromptConsumed?: (() => void) | undefined;
   className?: string | undefined;
 }
 
@@ -60,6 +63,8 @@ export function SolarAdvisor({
   onClose,
   closeLabel,
   headerAction,
+  initialPrompt,
+  onInitialPromptConsumed,
   className,
 }: SolarAdvisorProps) {
   const isFull = variant === "full";
@@ -110,6 +115,9 @@ export function SolarAdvisor({
       sunshineHoursPerYear: research?.calibration?.sunshineHoursPerYear,
       meanTempC: research?.calibration?.meanTempC,
       yearLabel: research?.calibration?.yearLabel,
+      dcrRequired: result.dcrRequired,
+      subsidyEligibleKw: result.subsidyEligibleKw,
+      estimatedSanctionedLoadKw: result.estimatedSanctionedLoadKw,
     };
   }, [building, inputs, result, panelFit, lang, research]);
 
@@ -131,7 +139,13 @@ export function SolarAdvisor({
     { label: t.aiCardSizing, prompt: t.aiPromptSizing, icon: LayoutGrid },
     { label: t.aiCardMonsoon, prompt: t.aiPromptMonsoon, icon: CloudRain },
   ];
-  const prompts = [t.aiPromptPayback, t.aiPromptSubsidy, t.aiPromptSizing, t.aiPromptMonsoon];
+  const prompts = [
+    t.aiPromptPayback,
+    t.aiPromptSubsidy,
+    t.aiPromptApply,
+    t.aiPromptSizing,
+    t.aiPromptMonsoon,
+  ];
 
   const handleCopy = (id: string, text: string) => {
     void navigator.clipboard?.writeText(text).catch(() => {});
@@ -237,6 +251,19 @@ export function SolarAdvisor({
       setStreaming(false);
     }
   };
+
+  const consumedPromptRef = useRef<string | null>(null);
+  useEffect(() => {
+    const q = initialPrompt?.trim();
+    if (!q || consumedPromptRef.current === q) return;
+    consumedPromptRef.current = q;
+    onInitialPromptConsumed?.();
+    const timer = window.setTimeout(() => {
+      void sendQuestion(q);
+    }, 30);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPrompt]);
 
   return (
     <section
@@ -495,6 +522,23 @@ export function SolarAdvisor({
                   </button>
                 ))}
               </div>
+
+              <button
+                type="button"
+                disabled={streaming}
+                onClick={() => void sendQuestion(t.aiPromptApply)}
+                className="group mt-2.5 flex w-full items-center justify-between gap-3 rounded-2xl border border-[#d4f56a]/30 bg-[#d4f56a]/[0.07] px-3.5 py-3 text-left transition-all hover:border-[#d4f56a]/60 hover:bg-[#d4f56a]/[0.12] disabled:opacity-50"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#d4f56a] text-[#0a0b0a] transition-transform group-hover:scale-105">
+                    <Landmark className="size-3.5" />
+                  </span>
+                  <span className="truncate text-xs font-semibold text-neutral-100">
+                    {t.aiCardApply}
+                  </span>
+                </div>
+                <ArrowUpRight className="size-3.5 shrink-0 text-[#d4f56a]" />
+              </button>
             </div>
           </div>
         ) : (
@@ -703,25 +747,61 @@ export function SolarAdvisor({
   );
 }
 
-/** Renders plain text lines and simple **bold** spans safely using React nodes. */
+/** Renders plain text lines, **bold** spans, and safe HTTPS links using React nodes. */
 function SafeMessageText({ text }: { text: string }) {
   const lines = text.split(/\r?\n/);
   return (
     <div className="space-y-1.5">
       {lines.map((line, i) => {
         if (!line.trim()) return <div key={i} className="h-0.5" />;
-        const segments = line.split(/(\*\*[^*]+\*\*)/g);
+        const segments = line.split(
+          /(\*\*[^*]+\*\*|\[[^\]]+\]\(https:\/\/[^\s)]+\)|https:\/\/[^\s),;]+)/g,
+        );
         return (
           <p key={i}>
-            {segments.map((seg, j) =>
-              seg.startsWith("**") && seg.endsWith("**") && seg.length > 4 ? (
-                <strong key={j} className="font-semibold text-white">
-                  {seg.slice(2, -2)}
-                </strong>
-              ) : (
-                <span key={j}>{seg}</span>
-              ),
-            )}
+            {segments.map((seg, j) => {
+              if (seg.startsWith("**") && seg.endsWith("**") && seg.length > 4) {
+                return (
+                  <strong key={j} className="font-semibold text-white">
+                    {seg.slice(2, -2)}
+                  </strong>
+                );
+              }
+              const mdMatch = /^\[([^\]]+)\]\((https:\/\/[^\s)]+)\)$/.exec(seg);
+              if (mdMatch) {
+                const label = mdMatch[1] ?? "";
+                const href = mdMatch[2] ?? "";
+                return (
+                  <a
+                    key={j}
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-[#d4f56a] underline decoration-[#d4f56a]/50 underline-offset-2 hover:text-[#e5fb99]"
+                  >
+                    {label}
+                  </a>
+                );
+              }
+              if (seg.startsWith("https://")) {
+                const cleaned = seg.replace(/[.!?]+$/, "");
+                const trailing = seg.slice(cleaned.length);
+                return (
+                  <span key={j}>
+                    <a
+                      href={cleaned}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-semibold text-[#d4f56a] underline decoration-[#d4f56a]/50 underline-offset-2 hover:text-[#e5fb99]"
+                    >
+                      {cleaned}
+                    </a>
+                    {trailing}
+                  </span>
+                );
+              }
+              return <span key={j}>{seg}</span>;
+            })}
           </p>
         );
       })}

@@ -1950,3 +1950,141 @@ export function fitPanelsOnRoof(b: Building, targetPanels: number, roofPct = 45)
     roofAxisDeg: normalizedDeg,
   };
 }
+
+export const PM_SURYA_GHAR_PORTAL_URL = "https://pmsuryaghar.gov.in/";
+
+export const ROI_DEFAULTS = {
+  downPaymentPct: 20,
+  interestRatePct: 8.5,
+  tenureYears: 5,
+  tariffEscalationPct: DEFAULT_CONFIG.tariffEscalationPerYear * 100,
+  horizonYears: 25,
+} as const;
+
+export type RoiMode = "cash" | "loan";
+
+export interface RoiInputs {
+  mode: RoiMode;
+  downPaymentPct: number;
+  interestRatePct: number;
+  tenureYears: number;
+  tariffEscalationPct: number;
+}
+
+export interface RoiResult {
+  mode: RoiMode;
+  netCost: number;
+  upfrontCash: number;
+  loanPrincipal: number;
+  monthlyEmi: number;
+  totalLoanPaid: number;
+  totalInterest: number;
+  totalOutlay: number;
+  year1MonthlySavings: number;
+  monthlyCashflowDuringLoan: number;
+  monthlyCashflowAfterLoan: number;
+  totalSavings25Yr: number;
+  netProfit25Yr: number;
+  totalRoiPct: number;
+  annualizedRoiPct: number;
+  simplePaybackYears: number;
+  breakEvenYear: number;
+  cumulativeCashflow: number[];
+}
+
+/** Calculates 25-year solar ROI, cashflow, and loan EMI metrics using the active calc() result. */
+export function calcSolarRoi(
+  res: Pick<Result, "netCost" | "annualSavings" | "monthlySavings" | "yearlySavings">,
+  opts: Partial<RoiInputs> = {},
+  cfg: Pick<SolarConfig, "tariffEscalationPerYear"> = DEFAULT_CONFIG,
+): RoiResult {
+  const mode: RoiMode = opts.mode === "loan" ? "loan" : "cash";
+  const netCost = Math.max(0, Number.isFinite(res.netCost) ? res.netCost : 0);
+  const downPct = clamp(
+    Number.isFinite(opts.downPaymentPct) ? opts.downPaymentPct! : ROI_DEFAULTS.downPaymentPct,
+    0,
+    100,
+  );
+  const ratePct = clamp(
+    Number.isFinite(opts.interestRatePct) ? opts.interestRatePct! : ROI_DEFAULTS.interestRatePct,
+    0,
+    24,
+  );
+  const tenureYears = Math.round(
+    clamp(Number.isFinite(opts.tenureYears) ? opts.tenureYears! : ROI_DEFAULTS.tenureYears, 1, 15),
+  );
+  const escPct = clamp(
+    Number.isFinite(opts.tariffEscalationPct)
+      ? opts.tariffEscalationPct!
+      : cfg.tariffEscalationPerYear * 100,
+    0,
+    12,
+  );
+  const baseEsc = cfg.tariffEscalationPerYear;
+  const customEsc = escPct / 100;
+  const horizon = ROI_DEFAULTS.horizonYears;
+
+  const isLoan = mode === "loan" && netCost > 0 && downPct < 100;
+  const upfrontCash = isLoan ? netCost * (downPct / 100) : netCost;
+  const loanPrincipal = isLoan ? Math.max(0, netCost - upfrontCash) : 0;
+  const loanMonths = tenureYears * 12;
+  const monthlyEmi = isLoan ? emiFor(loanPrincipal, ratePct, loanMonths) : 0;
+  const totalLoanPaid = isLoan ? monthlyEmi * loanMonths : 0;
+  const totalInterest = Math.max(0, totalLoanPaid - loanPrincipal);
+  const totalOutlay = upfrontCash + totalLoanPaid;
+
+  const year1MonthlySavings = Math.max(0, res.monthlySavings);
+  const monthlyCashflowDuringLoan = year1MonthlySavings - monthlyEmi;
+  const monthlyCashflowAfterLoan = year1MonthlySavings;
+
+  let cumulative = -upfrontCash;
+  const cumulativeCashflow: number[] = [Math.round(cumulative)];
+  let totalSavings25Yr = 0;
+  let breakEvenYear = 0;
+
+  for (let year = 1; year <= horizon; year++) {
+    const baseYearSaving = res.yearlySavings[year - 1] ?? Math.max(0, res.annualSavings);
+    // Adjust the year's baseline savings cleanly for any custom tariff escalation assumption.
+    const baseFactor = Math.pow(1 + baseEsc, year - 1);
+    const customFactor = Math.pow(1 + customEsc, year - 1);
+    const yearSaving =
+      baseFactor > 0 ? baseYearSaving * (customFactor / baseFactor) : baseYearSaving;
+    const yearLoanOutflow = isLoan && year <= tenureYears ? monthlyEmi * 12 : 0;
+
+    totalSavings25Yr += yearSaving;
+    cumulative += yearSaving - yearLoanOutflow;
+    cumulativeCashflow.push(Math.round(cumulative));
+
+    if (breakEvenYear === 0 && cumulative >= 0 && yearSaving > 0) {
+      breakEvenYear = year;
+    }
+  }
+
+  const netProfit25Yr = totalSavings25Yr - totalOutlay;
+  const totalRoiPct = totalOutlay > 0 ? (netProfit25Yr / totalOutlay) * 100 : 0;
+  const wealthMultiple = totalOutlay > 0 ? totalSavings25Yr / totalOutlay : 0;
+  const annualizedRoiPct =
+    wealthMultiple > 0 ? (Math.pow(wealthMultiple, 1 / horizon) - 1) * 100 : 0;
+  const simplePaybackYears = res.annualSavings > 0 ? netCost / res.annualSavings : 0;
+
+  return {
+    mode: isLoan ? "loan" : "cash",
+    netCost: Math.round(netCost),
+    upfrontCash: Math.round(upfrontCash),
+    loanPrincipal: Math.round(loanPrincipal),
+    monthlyEmi: Math.round(monthlyEmi),
+    totalLoanPaid: Math.round(totalLoanPaid),
+    totalInterest: Math.round(totalInterest),
+    totalOutlay: Math.round(totalOutlay),
+    year1MonthlySavings: Math.round(year1MonthlySavings),
+    monthlyCashflowDuringLoan: Math.round(monthlyCashflowDuringLoan),
+    monthlyCashflowAfterLoan: Math.round(monthlyCashflowAfterLoan),
+    totalSavings25Yr: Math.round(totalSavings25Yr),
+    netProfit25Yr: Math.round(netProfit25Yr),
+    totalRoiPct,
+    annualizedRoiPct,
+    simplePaybackYears,
+    breakEvenYear,
+    cumulativeCashflow,
+  };
+}

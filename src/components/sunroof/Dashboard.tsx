@@ -2,33 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { APIProvider, useMapsLibrary } from "@vis.gl/react-google-maps";
 import {
-  ArrowLeft,
-  ArrowRight,
   ArrowUpRight,
   BarChart3,
   Box,
   Building2,
   Check,
-  ChevronUp,
   FileDown,
-  Focus,
   Globe,
-  HelpCircle,
   Layers,
   LayoutGrid,
   Loader2,
   Map as MapIcon,
   MapPin,
-  Maximize,
+  MessageSquareText,
   Minus,
   Plus,
   RotateCw,
-  Scan,
   ScanSearch,
   Search,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Wallet,
 } from "lucide-react";
 import { Icon3d, type Icon3dName } from "./Icon3d";
 import { Button } from "@/components/ui/button";
@@ -55,6 +50,8 @@ import { AiRadarTransition } from "./LoadingHud";
 import { OnboardingFlow, type OnboardingResult } from "./OnboardingFlow";
 import { SidebarNav } from "./SidebarNav";
 import { SolarAdvisor } from "./SolarAdvisor";
+import { RoiCalculatorCard } from "./RoiCalculatorCard";
+import { MapRoofPopupCard } from "./MapRoofPopupCard";
 import { CountUp } from "./bits";
 import { MonthlyBars, SavingsArea } from "./charts";
 import {
@@ -112,21 +109,20 @@ function DashboardContent() {
     downloadPdf,
   } = useSolar();
 
-  const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
+  const [panelTab, setPanelTab] = useState<"chat" | "info" | "panels" | "layers">("chat");
+  const [pendingAdvisorPrompt, setPendingAdvisorPrompt] = useState<string | null>(null);
   const [arrayTab, setArrayTab] = useState<"monthly" | "savings" | "layout" | "math">("monthly");
-  const [step3Tab, setStep3Tab] = useState<"ai" | "calc" | "quote">("ai");
   const [mapType, setMapType] = useState<"satellite" | "roadmap">("satellite");
   const [is3d, setIs3d] = useState(true);
   const [heading, setHeading] = useState(25);
   const [showFlux, setShowFlux] = useState(false);
-  const [showFocus, setShowFocus] = useState(false);
   const [showMask, setShowMask] = useState(true);
   const [showPanels, setShowPanels] = useState(false);
   const [fluxMonth, setFluxMonth] = useState(2); // March peak default
-  const [showHints, setShowHints] = useState(true);
   const [sizingLoadingId, setSizingLoadingId] = useState<string | null>(null);
   const [sizingError, setSizingError] = useState<string | null>(null);
   const [sourcesLoadingId, setSourcesLoadingId] = useState<string | null>(null);
+  const [sourcesErrorId, setSourcesErrorId] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -137,15 +133,9 @@ function DashboardContent() {
   const [searchingOsm, setSearchingOsm] = useState(false);
   const [loadingArea, setLoadingArea] = useState(false);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
-  const [mobileView, setMobileView] = useState<"map" | "card">("map");
-  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    try {
-      return !window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
-    } catch {
-      return false;
-    }
-  });
+  const [mobilePane, setMobilePane] = useState<"panel" | "map">("panel");
+  const [popupOpen, setPopupOpen] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
   const [radarTransition, setRadarTransition] = useState<{
     building: Building;
     monthlyBillInr: number;
@@ -229,6 +219,18 @@ function DashboardContent() {
   const fetchedFocusRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    setSizingError(null);
+    setSourcesErrorId(null);
+  }, [selectedId]);
+
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      map.current?.resize();
+    }, 60);
+    return () => window.clearTimeout(id);
+  }, [mobilePane]);
+
+  useEffect(() => {
     if (!selected) return;
     if (sizingMap[selected.id] || autoSizedRef.current.has(selected.id)) return;
     const target = selected;
@@ -288,6 +290,7 @@ function DashboardContent() {
       addBuildings([b]);
       setTypes((s) => new Set(s).add(b.type));
       setSelectedId(b.id);
+      setPopupOpen(true);
       setMapNotice(null);
       map.current?.flyTo(b.lat, b.lng, 19);
     },
@@ -502,6 +505,7 @@ function DashboardContent() {
   const runSolarSources = useCallback(
     async (b: Building) => {
       setSourcesLoadingId(b.id);
+      setSourcesErrorId((cur) => (cur === b.id ? null : cur));
       const targetInp = inputsFor(b);
       try {
         const report = await fetchSolarSources({
@@ -519,7 +523,7 @@ function DashboardContent() {
         });
         saveSourcesReport(b.id, report);
       } catch {
-        // Non-blocking enrichment; deterministic baseline stays ready
+        setSourcesErrorId(b.id);
       } finally {
         setSourcesLoadingId((cur) => (cur === b.id ? null : cur));
       }
@@ -528,11 +532,11 @@ function DashboardContent() {
   );
 
   useEffect(() => {
-    if (step !== 1 || !selected) return;
+    if (panelTab !== "layers" || !selected) return;
     if (sourcesMap[selected.id] || fetchedSourcesRef.current.has(selected.id)) return;
     fetchedSourcesRef.current.add(selected.id);
     void runSolarSources(selected);
-  }, [step, selected, sourcesMap, runSolarSources]);
+  }, [panelTab, selected, sourcesMap, runSolarSources]);
 
   const analyze = () => {
     const target = selected ?? visible.find((b) => !analyzed.has(b.id)) ?? visible[0];
@@ -612,8 +616,9 @@ function DashboardContent() {
       );
       markAnalyzed(building.id);
       setShowPanels(true);
-      setStep(0);
-      setMobileView("card");
+      setPanelTab("info");
+      setMobilePane("panel");
+      setPopupOpen(true);
       setShowOnboarding(false);
 
       clearRadarTimers();
@@ -703,18 +708,29 @@ function DashboardContent() {
     );
   }, [buildings, query]);
 
-  const fullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void document.documentElement.requestFullscreen?.();
-  };
-
-  const steps = [t.stepInsights, t.stepLayers, t.stepArray, t.stepAiQuotes] as const;
+  const BILL_PRESETS = [2500, 5000, 7900, 9000] as const;
   const monthLabels = t.months;
   const sunshineHours = calibration?.sunshineHoursPerYear ?? cfg.peakSunHours * 365;
   const breakLabel = res ? `${t.breakEven}: ${t.year} ${res.breakEvenYear}` : "";
+  const activeTypeIcon = (ty: BuildingType): Icon3dName =>
+    ty === "commercial" ? "shop" : ty === "society" ? "society" : "home";
+  const panelTabs = [
+    { id: "chat", label: t.panelTabChat, icon: MessageSquareText },
+    { id: "info", label: t.panelTabInfo, icon: Building2 },
+    { id: "panels", label: t.panelTabPanels, icon: Wallet },
+    { id: "layers", label: t.panelTabLayers, icon: Layers },
+  ] as const;
+
+  const panelBorderBtn = (active: boolean) =>
+    cn(
+      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors",
+      active
+        ? "bg-[#d4f56a] text-[#0c0d0c]"
+        : "text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100",
+    );
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-screen bg-[#0c0d0c] text-neutral-100">
       {showOnboarding && (
         <OnboardingFlow
           onComplete={handleOnboardingComplete}
@@ -733,381 +749,286 @@ function DashboardContent() {
           onSkip={() => finishRadarTransition()}
         />
       )}
-      <SidebarNav onDashboardClick={() => setStep(0)} />
 
-      {/* Full-bleed 3D Real Map Canvas */}
-      <div className="fixed inset-0 z-0">
-        <MapView
-          buildings={visible}
-          analyzed={analyzed}
-          selectedId={selectedId}
-          selectedPanelCount={res?.panels}
-          mapType={mapType}
-          is3d={is3d}
-          heading={heading}
-          showFlux={showFlux}
-          showFocus={showFocus}
-          showMask={showMask}
-          showPanels={showPanels}
-          fluxIntensity={fluxIntensity}
-          hasApiKey={Boolean(GOOGLE_MAPS_API_KEY)}
-          missingKeyLabel={t.mapMissingKey}
-          loadErrorLabel={t.mapLoadError}
-          refererErrorLabel={t.mapRefererError}
-          panelPolygons={panelFit?.panels}
-          onSelect={select}
-          onMapClick={(lat, lng) => void handleMapClick(lat, lng)}
-          onReady={handleMapReady}
-        />
+      <SidebarNav
+        showLangToggle
+        hideMobile={mobilePane === "panel" && panelTab === "chat"}
+        onDashboardClick={() => {
+          setPanelTab("chat");
+          setMobilePane("panel");
+        }}
+      />
 
-        {/* Left Vertical Layer Dock (matching reference Flux / Focus / Mask / 3D / Panels rail) */}
-        <div
-          className={cn(
-            "glass pointer-events-auto absolute left-2.5 top-[104px] z-20 flex-col items-center gap-1 rounded-2xl p-1 lg:left-20 lg:top-1/2 lg:flex lg:-translate-y-1/2 lg:gap-1.5 lg:p-1.5",
-            mobileView === "card" ? "hidden" : "flex",
-          )}
-        >
-          <LayerDockButton
-            active={showFlux}
-            icon={Sun}
-            label={t.layerFlux}
-            onClick={() => setShowFlux((v) => !v)}
-          />
-          <LayerDockButton
-            active={showFocus}
-            icon={Focus}
-            label={t.layerFocus}
-            onClick={() => setShowFocus((v) => !v)}
-          />
-          <LayerDockButton
-            active={showMask}
-            icon={Scan}
-            label={t.layerMask}
-            onClick={() => setShowMask((v) => !v)}
-          />
-          <LayerDockButton
-            active={is3d}
-            icon={Box}
-            label={t.layer3d}
-            onClick={() => setIs3d((v) => !v)}
-          />
-          <LayerDockButton
-            active={false}
-            icon={RotateCw}
-            label={t.layerRotate}
-            onClick={() => {
-              setIs3d(true);
-              setHeading((h) => (h + 45) % 360);
-            }}
-          />
-          <LayerDockButton
-            active={mapType === "satellite"}
-            icon={Layers}
-            label={t.layerSatellite}
-            onClick={() => setMapType((m) => (m === "satellite" ? "roadmap" : "satellite"))}
-          />
-          <LayerDockButton
-            active={showPanels}
-            icon={LayoutGrid}
-            label={t.layerPanels}
-            onClick={() => setShowPanels((v) => !v)}
-          />
-        </div>
-      </div>
-
-      {/* Floating Guided Workspace */}
-      <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between gap-2 p-2.5 pb-[76px] lg:inset-y-0 lg:left-16 lg:right-0 lg:gap-3 lg:p-4 lg:pb-4">
-        {/* Top Bar */}
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:gap-2 lg:flex-nowrap">
-          <div className="order-1 relative min-w-0 flex-1 basis-[calc(100%-96px)] lg:order-none lg:ml-[68px] lg:max-w-[270px] lg:basis-auto xl:max-w-xs">
-            <div className="glass pointer-events-auto flex h-10 items-center gap-2 rounded-full px-3.5">
-              <Search className="size-4 shrink-0 text-muted-foreground" />
-              <input
-                value={query}
-                placeholder={t.search}
-                aria-label={t.search}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setOsmResults([]);
-                  setGoogleResults([]);
-                  setSearchOpen(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void handleOsmSearch();
-                  }
-                }}
-                onFocus={() => setSearchOpen(true)}
-                onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
-                className="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground sm:text-sm"
-              />
-              {searchingOsm && <Loader2 className="size-4 shrink-0 animate-spin text-primary" />}
-            </div>
-            {searchOpen && (
-              <div className="glass sr-scrollbar pointer-events-auto absolute inset-x-0 top-11 z-30 max-h-80 overflow-y-auto rounded-2xl p-1.5">
-                {query.trim().length >= 2 && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => void handleOsmSearch()}
-                    className="mb-1 flex w-full items-center gap-2 rounded-xl bg-primary/15 px-3 py-2 text-left text-xs font-semibold text-primary hover:bg-primary/25"
-                  >
-                    <Search className="size-3.5 shrink-0" />
-                    <span className="truncate">
-                      {searchingOsm ? t.searchingThane : `${t.osmSearchBtn}: "${query.trim()}"`}
-                    </span>
-                  </button>
-                )}
-
-                {googleResults.length > 0 && (
-                  <div className="mb-1">
-                    <div className="px-3 py-1 text-[10px] font-bold tracking-wider text-primary uppercase">
-                      {t.googleSearchSection}
-                    </div>
-                    {googleResults.map((g) => (
-                      <button
-                        key={`gmp-${g.id}`}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => void selectGooglePlace(g)}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
-                      >
-                        <MapPin className="size-4 shrink-0 text-primary" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-semibold text-foreground">
-                            {g.name}
-                          </span>
-                          <span className="block truncate text-[11px] text-muted-foreground">
-                            {g.address}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {osmResults.length > 0 && (
-                  <div className="mb-1">
-                    <div className="px-3 py-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
-                      {t.osmSearchSection}
-                    </div>
-                    {osmResults.map((b) => (
-                      <button
-                        key={`osm-${b.id}`}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          focusBuilding(b);
-                          setQuery("");
-                          setSearchOpen(false);
-                        }}
-                        className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
-                      >
-                        <Globe className="size-4 shrink-0 text-primary" />
-                        <span className="min-w-0 flex-1 truncate">{b.name}</span>
-                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                          {fmt(b.footprint)} m²
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {matches.length === 0 && osmResults.length === 0 && googleResults.length === 0 && (
-                  <div className="p-3 text-xs text-muted-foreground">
-                    <p className="text-sm">{searchingOsm ? t.searchingThane : t.noResults}</p>
-                  </div>
-                )}
-
-                {matches.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      focusBuilding(b);
-                      setQuery("");
-                      setSearchOpen(false);
-                    }}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-accent"
-                  >
-                    <Building2 className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">{b.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      {lang === "mr" ? b.localityMr : b.locality}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="order-3 glass pointer-events-auto flex h-9 max-w-full shrink-0 items-center gap-0.5 overflow-x-auto no-scrollbar rounded-full p-1 sm:h-10 sm:gap-1 lg:order-none">
-            {TYPES.map((ty) => (
+      {/* Unified Left AI Chat & Info Panel (single main frame) */}
+      <aside
+        aria-label={t.aiAdvisor}
+        className={cn(
+          "fixed inset-y-0 left-0 z-30 flex w-full flex-col border-r border-white/[0.08] bg-[#0d0e0d] text-neutral-100 lg:left-14 lg:flex lg:w-[420px] xl:w-[460px]",
+          mobilePane === "panel" ? "flex" : "hidden lg:flex",
+        )}
+      >
+        {/* Top Compact Navigation Tabs */}
+        <div className="flex shrink-0 items-center gap-1 border-b border-white/[0.08] bg-[#0c0d0c] px-2.5 py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+            {panelTabs.map(({ id, label, icon: Icon }) => (
               <button
-                key={ty}
-                onClick={() => toggleType(ty)}
-                aria-pressed={types.has(ty)}
-                className={cn(
-                  "h-7 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold text-muted-foreground transition-colors sm:h-8 sm:px-2.5 sm:text-xs xl:px-3",
-                  types.has(ty) && "bg-accent text-primary",
-                )}
+                key={id}
+                type="button"
+                aria-pressed={panelTab === id}
+                onClick={() => setPanelTab(id)}
+                className={panelBorderBtn(panelTab === id)}
               >
-                {t[ty]}
+                <Icon className="size-3.5 shrink-0" />
+                <span>{label}</span>
               </button>
             ))}
           </div>
-
-          <div className="order-4 glass pointer-events-auto flex h-9 shrink-0 items-center gap-0.5 rounded-full p-1 sm:h-10 sm:gap-1 lg:order-none">
-            {(["en", "mr"] as const).map((l) => (
-              <button
-                key={l}
-                onClick={() => setLang(l)}
-                aria-pressed={lang === l}
-                className={cn(
-                  "h-7 whitespace-nowrap rounded-full px-2 text-[11px] font-semibold text-muted-foreground transition-colors sm:h-8 sm:px-2.5 sm:text-xs",
-                  lang === l && "bg-primary text-primary-foreground",
-                )}
-              >
-                {l === "en" ? "English" : "मराठी"}
-              </button>
-            ))}
-          </div>
-
-          <div className="order-2 pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2 lg:order-none lg:ml-auto">
-            <div className="glass hidden h-10 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-xs sm:flex">
-              <span className="size-2 shrink-0 animate-pulse rounded-full bg-primary" />
-              <span className="text-muted-foreground">{t.total}:</span>
-              <span className="font-bold text-primary tabular-nums">
-                <CountUp value={(totalMwh * 1000) / 100000} digits={1} /> {t.lakhUnits}
-              </span>
-            </div>
-            <Button
-              variant="glass"
-              size="pill"
-              onClick={() => void handleLoadArea()}
-              disabled={loadingArea}
-              title={loadingArea ? t.osmLoadingArea : t.osmLoadArea}
-              className="h-10 px-3"
-            >
-              {loadingArea ? (
-                <Loader2 className="size-4 animate-spin text-primary" />
-              ) : (
-                <ScanSearch className="size-4 text-primary" />
-              )}
-              <span className="hidden xl:inline">
-                {loadingArea ? t.osmLoadingArea : t.osmLoadArea}
-              </span>
-            </Button>
-            <Button
-              variant="glass"
-              size="pill"
-              onClick={() => setShowOnboarding(true)}
-              title={t.onboardingSetupTrigger}
-              aria-label={t.onboardingSetupTrigger}
-              className="h-10 px-3"
-            >
-              <SlidersHorizontal className="size-4 text-primary" />
-              <span className="hidden 2xl:inline">{t.onboardingSetupTrigger}</span>
-            </Button>
-            <Button
-              variant="glass"
-              size="pill"
-              onClick={() => void downloadPdf()}
-              title={t.pdf}
-              aria-label={t.pdf}
-              className="h-10 px-3"
-            >
-              <FileDown className="size-4" />
-              <span className="hidden 2xl:inline">{t.pdf}</span>
-            </Button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setMobilePane("map")}
+            aria-label={t.mobileFullMap}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-[#161916] px-2.5 text-[11px] font-semibold text-[#d4f56a] hover:bg-[#1e221e] lg:hidden"
+          >
+            <MapIcon className="size-3.5" />
+            <span>{t.mobileFullMap}</span>
+          </button>
         </div>
 
-        {mapNotice && (
-          <div className="pointer-events-auto self-center rounded-full border border-border bg-card/90 px-4 py-1.5 text-xs text-warning backdrop-blur">
-            {mapNotice}
-          </div>
+        {/* Tab: Minimal AI Chat (default primary frame) */}
+        {panelTab === "chat" && (
+          <SolarAdvisor
+            building={selected}
+            inputs={inp}
+            result={res}
+            panelFit={panelFit}
+            variant="full"
+            initialPrompt={pendingAdvisorPrompt}
+            onInitialPromptConsumed={() => setPendingAdvisorPrompt(null)}
+          />
         )}
 
-        {/* Middle Area: Right Floating Step Card with clean custom scrollbar (bottom sheet on mobile when expanded) */}
-        <div className="flex min-h-0 flex-1 items-end justify-end lg:items-start">
-          {res && selected && inp ? (
-            <aside
-              key={step}
-              className={cn(
-                "glass sr-scrollbar pointer-events-auto max-h-[55dvh] w-full flex-col overflow-y-auto rounded-2xl p-3.5 lg:flex lg:max-h-full lg:w-[380px] lg:p-4",
-                mobileView === "card" ? "flex" : "hidden",
-              )}
-            >
-              {/* Mobile sheet header with 1-tap Full Map return */}
-              <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/70 pb-2 lg:hidden">
-                <button
-                  type="button"
-                  onClick={() => setMobileView("map")}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary/15 px-3 text-xs font-bold text-primary transition-colors hover:bg-primary/25"
-                >
-                  <MapIcon className="size-3.5" />
-                  {t.mobileFullMap}
-                </button>
-                <span className="truncate text-[11px] font-bold tracking-wider text-muted-foreground">
-                  {steps[step]} · {step + 1}/4
-                </span>
+        {/* Tab: Roof Info */}
+        {panelTab === "info" && (
+          <div className="sr-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 pb-20 lg:pb-4">
+            {/* Search & Filters */}
+            <div className="relative">
+              <div className="flex h-10 items-center gap-2 rounded-xl border border-white/[0.09] bg-[#141614] px-3 focus-within:border-[#d4f56a]/50">
+                <Search className="size-4 shrink-0 text-neutral-500" />
+                <input
+                  value={query}
+                  placeholder={t.search}
+                  aria-label={t.search}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setOsmResults([]);
+                    setGoogleResults([]);
+                    setSearchOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleOsmSearch();
+                    }
+                  }}
+                  onFocus={() => setSearchOpen(true)}
+                  onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
+                  className="w-full bg-transparent text-xs text-neutral-100 outline-none placeholder:text-neutral-500 sm:text-sm"
+                />
+                {searchingOsm && (
+                  <Loader2 className="size-4 shrink-0 animate-spin text-[#d4f56a]" />
+                )}
               </div>
-              {/* STEP 0: BUILDING INSIGHTS */}
-              {step === 0 && (
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2 border-b border-border pb-2.5">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <Building2 className="size-4 shrink-0 text-primary" />
-                        <h2 className="truncate text-base font-bold">{selected.name}</h2>
+
+              {searchOpen && (
+                <div className="sr-scrollbar absolute inset-x-0 top-11 z-40 max-h-72 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#141614] p-1.5 shadow-2xl">
+                  {query.trim().length >= 2 && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void handleOsmSearch()}
+                      className="mb-1 flex w-full items-center gap-2 rounded-lg bg-[#d4f56a]/15 px-3 py-2 text-left text-xs font-semibold text-[#d4f56a] hover:bg-[#d4f56a]/25"
+                    >
+                      <Search className="size-3.5 shrink-0" />
+                      <span className="truncate">
+                        {searchingOsm ? t.searchingThane : `${t.osmSearchBtn}: "${query.trim()}"`}
+                      </span>
+                    </button>
+                  )}
+
+                  {googleResults.length > 0 && (
+                    <div className="mb-1">
+                      <div className="px-3 py-1 text-[10px] font-bold tracking-wider text-[#d4f56a] uppercase">
+                        {t.googleSearchSection}
                       </div>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {lang === "mr" ? selected.localityMr : selected.locality} ·{" "}
-                        {t[selected.type]}
-                        {selected.osmId ? ` · OSM #${selected.osmId}` : ""}
-                      </p>
-                      <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <BuildingPhotoDialog
-                          building={selected}
-                          result={res}
-                          title={t.photos}
-                          details={t.photoDetails}
-                          close={t.footer}
-                          previous={t.previous}
-                          next={t.next}
-                          loadingLabel={t.photoLoading}
-                          streetViewUnavailableLabel={t.photoStreetViewUnavailable}
-                          placePhotosLabel={t.photoViewPlace}
-                          streetViewLabel={t.photoViewStreet}
-                          satelliteLabel={t.photoViewSatellite}
-                          fallbackButtonLabel={t.photoOpenStreetViewFallback}
-                          placesPermissionDeniedLabel={t.photoPlacesPermissionDenied}
-                          placesEmptyLabel={t.photoPlacesEmpty}
-                          openGoogleMapsLabel={t.photoOpenGoogleMaps}
-                          byAuthorLabel={t.photoByAuthor}
-                          buttonClassName="h-7 px-2.5 text-xs"
-                        />
-                        <Link
-                          to="/buildings/$id"
-                          params={{ id: selected.id }}
-                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-accent/60 px-2.5 text-xs font-medium text-primary hover:bg-accent"
+                      {googleResults.map((g) => (
+                        <button
+                          key={`gmp-${g.id}`}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => void selectGooglePlace(g)}
+                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs hover:bg-white/[0.06]"
                         >
-                          {t.viewDetails}
-                          <ArrowUpRight className="size-3" />
-                        </Link>
+                          <MapPin className="size-4 shrink-0 text-[#d4f56a]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-semibold text-neutral-100">
+                              {g.name}
+                            </span>
+                            <span className="block truncate text-[11px] text-neutral-400">
+                              {g.address}
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {osmResults.length > 0 && (
+                    <div className="mb-1">
+                      <div className="px-3 py-1 text-[10px] font-bold tracking-wider text-neutral-400 uppercase">
+                        {t.osmSearchSection}
+                      </div>
+                      {osmResults.map((b) => (
+                        <button
+                          key={`osm-${b.id}`}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            focusBuilding(b);
+                            setQuery("");
+                            setSearchOpen(false);
+                          }}
+                          className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs hover:bg-white/[0.06]"
+                        >
+                          <Globe className="size-4 shrink-0 text-[#d4f56a]" />
+                          <span className="min-w-0 flex-1 truncate text-neutral-100">{b.name}</span>
+                          <span className="shrink-0 text-[11px] text-neutral-400 tabular-nums">
+                            {fmt(b.footprint)} m²
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {matches.length === 0 &&
+                    osmResults.length === 0 &&
+                    googleResults.length === 0 && (
+                      <div className="p-3 text-xs text-neutral-400">
+                        {searchingOsm ? t.searchingThane : t.noResults}
+                      </div>
+                    )}
+
+                  {matches.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        focusBuilding(b);
+                        setQuery("");
+                        setSearchOpen(false);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-xs hover:bg-white/[0.06]"
+                    >
+                      <Building2 className="size-4 shrink-0 text-neutral-500" />
+                      <span className="min-w-0 flex-1 truncate text-neutral-100">{b.name}</span>
+                      <span className="shrink-0 text-[11px] text-neutral-400">
+                        {lang === "mr" ? b.localityMr : b.locality}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {TYPES.map((ty) => (
+                <button
+                  key={ty}
+                  type="button"
+                  onClick={() => toggleType(ty)}
+                  aria-pressed={types.has(ty)}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold transition-colors",
+                    types.has(ty)
+                      ? "border-[#d4f56a]/45 bg-[#d4f56a]/15 text-[#d4f56a]"
+                      : "border-white/[0.08] bg-[#141614] text-neutral-400 hover:text-neutral-200",
+                  )}
+                >
+                  <Icon3d name={activeTypeIcon(ty)} className="size-4" />
+                  {t[ty]}
+                </button>
+              ))}
+              <div className="ml-auto flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleLoadArea()}
+                  disabled={loadingArea}
+                  title={loadingArea ? t.osmLoadingArea : t.osmLoadArea}
+                  className="h-8 border-white/[0.1] bg-[#141614] px-2.5 text-[11px] text-neutral-200 hover:border-[#d4f56a]/40 hover:bg-[#1a1d1a] hover:text-[#d4f56a]"
+                >
+                  {loadingArea ? (
+                    <Loader2 className="size-3.5 animate-spin text-[#d4f56a]" />
+                  ) : (
+                    <ScanSearch className="size-3.5 text-[#d4f56a]" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {loadingArea ? t.osmLoadingArea : t.osmLoadArea}
+                  </span>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowOnboarding(true)}
+                  title={t.onboardingSetupTrigger}
+                  aria-label={t.onboardingSetupTrigger}
+                  className="h-8 border-white/[0.1] bg-[#141614] px-2 text-neutral-200 hover:border-[#d4f56a]/40 hover:bg-[#1a1d1a] hover:text-[#d4f56a]"
+                >
+                  <SlidersHorizontal className="size-3.5 text-[#d4f56a]" />
+                </Button>
+              </div>
+            </div>
+
+            {mapNotice && (
+              <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                {mapNotice}
+              </div>
+            )}
+
+            {res && selected && inp ? (
+              <div className="space-y-3">
+                {/* Selected Building Header */}
+                <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <Icon3d
+                        name={activeTypeIcon(selected.type)}
+                        className="mt-0.5 size-9 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <h2 className="truncate text-[15px] font-bold text-white">
+                          {selected.name}
+                        </h2>
+                        <p className="mt-0.5 truncate text-[11px] text-neutral-400">
+                          {lang === "mr" ? selected.localityMr : selected.locality} ·{" "}
+                          {t[selected.type]}
+                          {selected.osmId ? ` · OSM #${selected.osmId}` : ""}
+                        </p>
                       </div>
                     </div>
                     <Button
                       variant={analyzed.has(selected.id) ? "secondary" : "hero"}
                       size="sm"
                       onClick={analyze}
-                      className="h-8 shrink-0 px-2.5 text-xs"
+                      className={cn(
+                        "h-8 shrink-0 px-2.5 text-[11px] font-bold",
+                        analyzed.has(selected.id)
+                          ? "border border-[#d4f56a]/30 bg-[#d4f56a]/15 text-[#d4f56a] hover:bg-[#d4f56a]/25"
+                          : "bg-[#d4f56a] text-[#0c0d0c] hover:bg-[#c8eb58]",
+                      )}
                     >
                       {analyzed.has(selected.id) ? (
-                        <Check className="size-3.5 text-primary" />
+                        <Check className="size-3.5" />
                       ) : (
                         <Sun className="size-3.5" />
                       )}
@@ -1115,114 +1036,176 @@ function DashboardContent() {
                     </Button>
                   </div>
 
-                  {/* Item 2: Immediate Bottom-Line Money Summary on First Card */}
-                  <div className="rounded-xl border border-primary/30 bg-primary/10 p-2.5">
-                    <div className="mb-1.5 text-[10px] font-bold tracking-wide text-primary uppercase">
-                      {t.bottomLineTitle}
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-xs">
-                      <div className="min-w-0">
-                        <span className="block truncate text-[10px] text-muted-foreground">
-                          {t.estNetCost}
-                        </span>
-                        <b className="tabular-nums text-foreground">
-                          {fmtInrCompact(res.netCost, lang)}
-                        </b>
-                      </div>
-                      <div className="min-w-0">
-                        <span className="block truncate text-[10px] text-muted-foreground">
-                          {t.monthlyBillDrop}
-                        </span>
-                        <b className="tabular-nums text-primary">
-                          {fmtInrCompact(Math.max(0, inp.bill - res.annualSavings / 12), lang)}/mo
-                        </b>
-                      </div>
-                      <div className="min-w-0">
-                        <span className="block truncate text-[10px] text-muted-foreground">
-                          {t.freePowerAfter}
-                        </span>
-                        <b className="tabular-nums text-foreground">
-                          {fmt(res.payback, 1)} {t.years}
-                        </b>
-                      </div>
-                    </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <BuildingPhotoDialog
+                      building={selected}
+                      result={res}
+                      title={t.photos}
+                      details={t.photoDetails}
+                      close={t.footer}
+                      previous={t.previous}
+                      next={t.next}
+                      loadingLabel={t.photoLoading}
+                      streetViewUnavailableLabel={t.photoStreetViewUnavailable}
+                      placePhotosLabel={t.photoViewPlace}
+                      streetViewLabel={t.photoViewStreet}
+                      satelliteLabel={t.photoViewSatellite}
+                      fallbackButtonLabel={t.photoOpenStreetViewFallback}
+                      placesPermissionDeniedLabel={t.photoPlacesPermissionDenied}
+                      placesEmptyLabel={t.photoPlacesEmpty}
+                      openGoogleMapsLabel={t.photoOpenGoogleMaps}
+                      byAuthorLabel={t.photoByAuthor}
+                      footprintLabel={t.photoFootprintLabel}
+                      usableRoofLabel={t.photoUsableRoofLabel}
+                      capacityPanelsLabel={t.photoCapacityPanelsLabel}
+                      annualOutputLabel={t.photoAnnualOutputLabel}
+                      confidenceSuffixLabel={t.confidenceSuffix}
+                      confidenceLabels={{
+                        High: t.confidenceHigh,
+                        Medium: t.confidenceMedium,
+                        Low: t.confidenceLow,
+                      }}
+                      buttonClassName="h-7 border-white/[0.1] bg-[#1a1d1a] px-2.5 text-[11px] text-neutral-100 hover:bg-[#232723]"
+                    />
+                    <Link
+                      to="/buildings/$id"
+                      params={{ id: selected.id }}
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-white/[0.1] bg-[#1a1d1a] px-2.5 text-[11px] font-medium text-[#d4f56a] hover:bg-[#232723]"
+                    >
+                      {t.viewDetails}
+                      <ArrowUpRight className="size-3" />
+                    </Link>
                   </div>
+                </div>
 
-                  {/* Item 3: Clarify Housing Society Common-Area Meter */}
-                  {selected.type === "society" && (
-                    <p className="rounded-xl border border-border bg-accent/60 px-2.5 py-2 text-[11px] leading-snug text-foreground/90">
-                      {t.societyMeterBanner}
-                    </p>
-                  )}
-
-                  <div className="space-y-1.5 border-b border-border pb-2.5 text-xs">
-                    <InsightRow
-                      icon="sun"
-                      label={t.insightSunshine}
-                      value={fmt(sunshineHours)}
-                      accent
-                    />
-                    <InsightRow
-                      icon="roofArea"
-                      label={t.insightRoofArea}
-                      value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)} m²`}
-                    />
-                    <InsightRow
-                      icon="panel"
-                      label={t.insightMaxPanels}
-                      value={`${fmt(res.maxPanels)} (${fmt((res.maxPanels * res.panelWatt) / 1000, 1)} kW)`}
-                    />
-                    <InsightRow icon="leaf" label={t.insightCo2} value={fmt(res.co2)} />
+                {/* Bottom Line Summary (positive savings + remaining bill) */}
+                <div className="rounded-xl border border-[#d4f56a]/30 bg-[#d4f56a]/[0.08] p-3">
+                  <div className="mb-2 text-[10px] font-bold tracking-wider text-[#d4f56a] uppercase">
+                    {t.bottomLineTitle}
                   </div>
-
-                  <div className="rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-bold text-primary">
-                        {sizingLoadingId === selected.id ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <Sparkles className="size-3.5" />
-                        )}
-                        {t.aiSizingTitle}
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="min-w-0">
+                      <span className="block truncate text-[10px] text-neutral-400">
+                        {t.estMonthlySavings}
                       </span>
+                      <b className="text-sm text-[#d4f56a] tabular-nums">
+                        {fmtInrCompact(res.monthlySavings, lang)}
+                        {t.perMonthSuffix}
+                      </b>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block truncate text-[10px] text-neutral-400">
+                        {t.estRemainingBill}
+                      </span>
+                      <b className="text-sm text-white tabular-nums">
+                        {fmtInrCompact(res.remainingMonthlyBill, lang)}
+                        {t.perMonthSuffix}
+                      </b>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block truncate text-[10px] text-neutral-400">
+                        {t.estNetCost}
+                      </span>
+                      <b className="text-white tabular-nums">{fmtInrCompact(res.netCost, lang)}</b>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block truncate text-[10px] text-neutral-400">
+                        {t.freePowerAfter}
+                      </span>
+                      <b className="text-white tabular-nums">
+                        {fmt(res.payback, 1)} {t.years}
+                      </b>
+                    </div>
+                  </div>
+                </div>
+
+                {selected.type === "society" && (
+                  <p className="rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2 text-[11px] leading-snug text-neutral-200">
+                    {t.societyMeterBanner}
+                  </p>
+                )}
+
+                {/* Key Roof Insights with 3D Icons */}
+                <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#141614] p-3 text-xs">
+                  <InsightRow
+                    icon="sun"
+                    label={t.insightSunshine}
+                    value={fmt(sunshineHours)}
+                    accent
+                  />
+                  <InsightRow
+                    icon="roofArea"
+                    label={t.insightRoofArea}
+                    value={`${fmt(res.usableArea)} / ${fmt(res.totalRoofArea)} m²`}
+                  />
+                  <InsightRow
+                    icon="panel"
+                    label={t.insightMaxPanels}
+                    value={`${fmt(res.maxPanels)} (${fmt((res.maxPanels * res.panelWatt) / 1000, 1)} kW)`}
+                  />
+                  <InsightRow icon="leaf" label={t.insightCo2} value={fmt(res.co2)} />
+                </div>
+
+                {/* AI Recommended System Size */}
+                <div className="rounded-xl border border-[#d4f56a]/25 bg-[#141614] px-3 py-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#d4f56a]">
+                      {sizingLoadingId === selected.id ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="size-3.5" />
+                      )}
+                      {t.aiSizingTitle}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sizingLoadingId === selected.id}
+                      onClick={() => void runGroqSizing(selected, true)}
+                      className="rounded-md bg-[#d4f56a]/15 px-2 py-0.5 text-[11px] font-semibold text-[#d4f56a] transition-colors hover:bg-[#d4f56a]/25 disabled:opacity-50"
+                    >
+                      {t.aiSizingRun}
+                    </button>
+                  </div>
+                  {sizingLoadingId === selected.id ? (
+                    <p className="mt-1.5 text-[11px] text-neutral-400">{t.aiSizingLoading}</p>
+                  ) : sizing ? (
+                    <div className="mt-1.5 space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="font-bold text-white tabular-nums">
+                          {t.aiSizingApplied}: {sizing.recommendedPanels} × {res.panelWatt}W (
+                          {sizing.recommendedKw.toFixed(1)} kW)
+                        </span>
+                        {res.panels !== res.maxPanels && res.maxPanels > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => patchInputs(selected.id, { panels: res.maxPanels })}
+                            className="text-[11px] font-medium text-[#d4f56a] underline-offset-2 hover:underline"
+                          >
+                            {t.aiSizingMaxRoof} ({res.maxPanels})
+                          </button>
+                        )}
+                      </div>
+                      <p className="line-clamp-2 text-[11px] leading-snug text-neutral-400">
+                        {sizing.reasoning}
+                      </p>
+                    </div>
+                  ) : sizingError ? (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-amber-300">
+                      <span>{sizingError}</span>
                       <button
                         type="button"
-                        disabled={sizingLoadingId === selected.id}
                         onClick={() => void runGroqSizing(selected, true)}
-                        className="rounded-md bg-primary/20 px-2 py-0.5 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/30 disabled:opacity-50"
+                        className="shrink-0 font-semibold text-[#d4f56a] underline-offset-2 hover:underline"
                       >
-                        {t.aiSizingRun}
+                        {t.retry}
                       </button>
                     </div>
-                    {sizingLoadingId === selected.id ? (
-                      <p className="mt-1 text-[11px] text-muted-foreground">{t.aiSizingLoading}</p>
-                    ) : sizing ? (
-                      <div className="mt-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center justify-between gap-1">
-                          <span className="font-bold text-foreground tabular-nums">
-                            {t.aiSizingApplied}: {sizing.recommendedPanels} × {res.panelWatt}W (
-                            {sizing.recommendedKw.toFixed(1)} kW)
-                          </span>
-                          {res.panels !== res.maxPanels && res.maxPanels > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => patchInputs(selected.id, { panels: res.maxPanels })}
-                              className="text-[11px] font-medium text-primary underline-offset-2 hover:underline"
-                            >
-                              {t.aiSizingMaxRoof} ({res.maxPanels})
-                            </button>
-                          )}
-                        </div>
-                        <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                          {sizing.reasoning}
-                        </p>
-                      </div>
-                    ) : sizingError ? (
-                      <p className="mt-1 text-[11px] text-warning">{sizingError}</p>
-                    ) : null}
-                  </div>
+                  ) : null}
+                </div>
 
-                  <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                {/* Show Panels + Live Gauges + Panel Slider */}
+                <div className="space-y-3 rounded-xl border border-white/[0.08] bg-[#141614] p-3">
+                  <label className="flex cursor-pointer items-center justify-between gap-3 text-xs font-semibold text-neutral-200">
                     <span>{t.showPanelsOnRoof}</span>
                     <Switch checked={showPanels} onCheckedChange={setShowPanels} />
                   </label>
@@ -1257,235 +1240,44 @@ function DashboardContent() {
                     />
                   </Control>
                 </div>
-              )}
 
-              {/* STEP 1: DATA LAYERS */}
-              {step === 1 && (
-                <div className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Layers className="size-4 text-primary" />
-                      <h2 className="text-sm font-bold tracking-wide text-primary">
-                        {t.stepLayers}
-                      </h2>
-                    </div>
-                    <span className="max-w-[175px] truncate rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-                      {selected.name}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
-                      <span>{t.maskRoofToggle}</span>
-                      <Switch checked={showMask} onCheckedChange={setShowMask} />
-                    </label>
-                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
-                      <span>{t.layerFlux}</span>
-                      <Switch checked={showFlux} onCheckedChange={setShowFlux} />
-                    </label>
-                    <label className="flex items-center justify-between gap-3 text-sm font-medium">
-                      <span>{t.layer3d}</span>
-                      <Switch checked={is3d} onCheckedChange={setIs3d} />
-                    </label>
-                  </div>
-
-                  <div className="rounded-xl border border-border bg-background/45 p-3">
-                    <Control
-                      label={t.solarFluxLabel}
-                      value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} ${t.unitsUnit}`}
-                    >
-                      <Slider
-                        min={0}
-                        max={11}
-                        step={1}
-                        value={[fluxMonth]}
-                        onValueChange={([v]) => setFluxMonth(v ?? 2)}
-                      />
-                    </Control>
-                    <div className="mt-1.5 flex justify-between text-[10px] text-muted-foreground">
-                      <span>{monthLabels[0]}</span>
-                      <span>{monthLabels[4]}</span>
-                      <span>{monthLabels[6]}</span>
-                      <span>{monthLabels[11]}</span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <Control
-                      label={t.orientation}
-                      value={
-                        t[
-                          inp.orientation === "east-west"
-                            ? "eastWest"
-                            : (inp.orientation ?? "south")
-                        ]
-                      }
-                    >
-                      <select
-                        value={inp.orientation ?? "south"}
-                        onChange={(e) =>
-                          patchInputs(selected.id, {
-                            orientation: e.target.value as "south" | "east-west" | "north",
-                          })
-                        }
-                        className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs"
-                      >
-                        <option value="south">{t.south}</option>
-                        <option value="east-west">{t.eastWest}</option>
-                        <option value="north">{t.north}</option>
-                      </select>
-                    </Control>
-
-                    <Control label={t.tilt} value={`${inp.roofTilt ?? 20}°`}>
-                      <div className="pt-2">
-                        <Slider
-                          min={0}
-                          max={45}
-                          step={1}
-                          value={[inp.roofTilt ?? 20]}
-                          onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
-                        />
-                      </div>
-                    </Control>
-                  </div>
-
-                  <div className="rounded-xl border border-border bg-background/45 px-3 py-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-foreground">{t.gridFitLabel}</span>
-                      <span className="font-bold text-primary tabular-nums">
-                        {panelFit?.fittedCount ?? res.panels} ({panelFit?.rows ?? 0}×
-                        {panelFit?.cols ?? 0})
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {t.roofAxisLabel}: {panelFit?.roofAxisDeg ?? 0}° · {t.panelSpecLabel}
-                    </p>
-                  </div>
-
-                  <BuildingDetailsCard
-                    building={selected}
-                    result={res}
-                    className="border-border/70 bg-background/40 p-3"
-                    labels={{
-                      details: t.details,
-                      floors: t.floors,
-                      height: t.height,
-                      roof: t.roofType,
-                      confidence: t.confidence,
-                      shading: t.shading,
-                      dataQuality: t.dataQuality,
-                      osm: "OSM ID",
-                    }}
-                  />
-
-                  <div className="rounded-xl border border-border bg-background/45 p-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-primary">
-                        {sourcesLoadingId === selected.id ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <Globe className="size-3.5" />
-                        )}
-                        {t.dataSourcesTitle}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={sourcesLoadingId === selected.id}
-                        onClick={() => void runSolarSources(selected)}
-                        className="rounded-md bg-accent px-2 py-0.5 text-[10px] font-semibold text-foreground hover:text-primary disabled:opacity-50"
-                      >
-                        {sourcesLoadingId === selected.id ? "…" : t.analyze}
-                      </button>
-                    </div>
-                    {sourcesLoadingId === selected.id && !sourcesReport ? (
-                      <p className="mt-1.5 text-[11px] text-muted-foreground">
-                        {t.analyzingSources}
-                      </p>
-                    ) : sourcesReport ? (
-                      <div className="mt-2 space-y-1.5">
-                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                          <div className="rounded-lg border border-border/70 bg-background/50 px-2 py-1">
-                            <span className="block text-[10px] text-muted-foreground">
-                              {t.terrainElevationLabel}
-                            </span>
-                            <b className="tabular-nums text-foreground">
-                              {sourcesReport.terrainElevationM !== null
-                                ? `${sourcesReport.terrainElevationM} m ASL`
-                                : "—"}
-                            </b>
-                          </div>
-                          <div className="rounded-lg border border-border/70 bg-background/50 px-2 py-1">
-                            <span className="block text-[10px] text-muted-foreground">
-                              {t.horizonShadowLabel}
-                            </span>
-                            <b className="tabular-nums text-foreground">
-                              {(sourcesReport.horizonShadePct ?? 0).toFixed(1)}% /{" "}
-                              {(sourcesReport.neighborShadePct ?? 0).toFixed(1)}%
-                            </b>
-                          </div>
-                        </div>
-                        {sourcesReport.dsmGrid && (
-                          <DsmTerrainPreview
-                            grid={sourcesReport.dsmGrid}
-                            label={t.dsmReliefLabel}
-                            surfaceM={sourcesReport.dsmSurfaceM}
-                            groundM={sourcesReport.dsmGroundM}
-                            reliefM={sourcesReport.dsmReliefM}
-                          />
-                        )}
-                        <details className="rounded-lg border border-border/60 bg-background/40 px-2 py-1.5">
-                          <summary className="cursor-pointer select-none text-[10px] font-semibold text-muted-foreground hover:text-foreground">
-                            {t.technicalProofToggle}
-                          </summary>
-                          <div className="mt-1.5 space-y-1">
-                            {sourcesReport.providers.slice(0, 4).map((p) => (
-                              <div
-                                key={p.id}
-                                className="flex items-center justify-between gap-2 text-[10px]"
-                              >
-                                <span className="truncate text-muted-foreground">{p.name}</span>
-                                <span
-                                  className={cn(
-                                    "shrink-0 rounded px-1.5 py-0.5 font-semibold",
-                                    p.status === "measured"
-                                      ? "bg-primary/15 text-primary"
-                                      : p.status === "modelled"
-                                        ? "bg-amber-500/15 text-amber-300"
-                                        : "bg-muted text-muted-foreground",
-                                  )}
-                                >
-                                  {p.status === "measured"
-                                    ? t.sourceMeasured
-                                    : p.status === "modelled"
-                                      ? t.sourceModelled
-                                      : t.sourceUnavailable}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      </div>
-                    ) : null}
-                  </div>
+                {/* City Total Strip */}
+                <div className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#141614] px-3 py-2 text-xs">
+                  <span className="inline-flex items-center gap-2 text-neutral-400">
+                    <span className="size-2 rounded-full bg-[#d4f56a]" />
+                    {t.total}
+                  </span>
+                  <span className="font-bold text-[#d4f56a] tabular-nums">
+                    <CountUp value={(totalMwh * 1000) / 100000} digits={1} /> {t.lakhUnits}
+                  </span>
                 </div>
-              )}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-4 text-xs text-neutral-400">
+                {t.pick}
+              </div>
+            )}
+          </div>
+        )}
 
-              {/* STEP 2: CREATE SOLAR ARRAY */}
-              {step === 2 && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <LayoutGrid className="size-4 text-primary" />
-                      <h2 className="text-sm font-bold tracking-wide text-primary">
-                        {t.stepArray}
-                      </h2>
-                    </div>
-                    <span className="max-w-[165px] truncate rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-                      {selected.name} · {res.systemKw.toFixed(1)} kW
-                    </span>
+        {/* Tab: Savings & Solar Array */}
+        {panelTab === "panels" && (
+          <div className="sr-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 pb-20 lg:pb-4">
+            {res && selected && inp ? (
+              <>
+                <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Icon3d name="piggy" className="size-6" />
+                    <h2 className="text-sm font-bold text-white">{t.panelTabPanels}</h2>
                   </div>
+                  <span className="max-w-[180px] truncate rounded-md border border-white/[0.08] bg-[#141614] px-2 py-0.5 text-[11px] font-medium text-[#d4f56a] tabular-nums">
+                    {selected.name} · {res.systemKw.toFixed(1)} kW
+                  </span>
+                </div>
 
-                  <Control label={t.bill} value={`₹${fmt(inp.bill)}`}>
+                {/* Bill Slider & Quick Presets */}
+                <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#141614] p-3">
+                  <Control label={t.bill} value={`₹${fmt(inp.bill)}${t.perMonthSuffix}`}>
                     <Slider
                       min={500}
                       max={Math.max(selected.bill * 2, 10000)}
@@ -1494,213 +1286,166 @@ function DashboardContent() {
                       onValueChange={([v]) => patchInputs(selected.id, { bill: v ?? inp.bill })}
                     />
                   </Control>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <Control label={t.roofPct} value={`${inp.roofPct}%`}>
-                      <div className="pt-2">
-                        <Slider
-                          min={10}
-                          max={90}
-                          step={5}
-                          value={[inp.roofPct]}
-                          onValueChange={([v]) =>
-                            patchInputs(selected.id, { roofPct: v ?? inp.roofPct, panels: null })
-                          }
-                        />
-                      </div>
-                    </Control>
-
-                    <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
-                      <select
-                        value={res.panelWatt}
-                        onChange={(e) =>
-                          patchInputs(selected.id, {
-                            panelWatt: Number(e.target.value),
-                            panels: null,
-                          })
-                        }
-                        className="h-8 w-full rounded-lg border border-input bg-background px-2 text-xs"
+                  <div className="flex flex-wrap gap-1.5">
+                    {BILL_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => patchInputs(selected.id, { bill: preset, panels: null })}
+                        className={cn(
+                          "rounded-md border px-2 py-1 text-[11px] font-semibold tabular-nums transition-colors",
+                          inp.bill === preset
+                            ? "border-[#d4f56a] bg-[#d4f56a] text-[#0c0d0c]"
+                            : "border-white/[0.09] bg-[#0d0e0d] text-neutral-300 hover:border-[#d4f56a]/40 hover:text-[#d4f56a]",
+                        )}
                       >
-                        {PANEL_WATT_OPTIONS.map((watt) => (
-                          <option key={watt} value={watt}>
-                            {watt} W
-                          </option>
-                        ))}
-                      </select>
-                    </Control>
+                        ₹{fmt(preset)}
+                      </button>
+                    ))}
                   </div>
+                </div>
 
-                  <div className="grid grid-cols-2 gap-2.5 text-xs">
-                    <label className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/40 px-2.5 py-1.5">
-                      <span className="truncate">{t.subsidy}</span>
-                      <Switch
-                        checked={inp.subsidy}
-                        onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-white/[0.08] bg-[#141614] p-3">
+                  <Control label={t.roofPct} value={`${inp.roofPct}%`}>
+                    <div className="pt-2">
+                      <Slider
+                        min={10}
+                        max={90}
+                        step={5}
+                        value={[inp.roofPct]}
+                        onValueChange={([v]) =>
+                          patchInputs(selected.id, { roofPct: v ?? inp.roofPct, panels: null })
+                        }
                       />
-                    </label>
-                    <label className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background/40 px-2.5 py-1.5">
-                      <span className="truncate">{t.netMetering}</span>
-                      <Switch
-                        checked={inp.netMetering ?? cfg.netMeteringDefault}
-                        onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
-                      />
-                    </label>
-                  </div>
+                    </div>
+                  </Control>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <Stat
-                      icon="wallet"
-                      label={t.annualSavings}
-                      value={fmtInrCompact(res.annualSavings, lang)}
-                    />
-                    <Stat
-                      icon="clock"
-                      label={t.payback}
-                      value={`${fmt(res.payback, 1)} ${t.years}`}
-                    />
-                    <Stat icon="piggy" label={t.netCost} value={fmtInrCompact(res.netCost, lang)} />
-                    <Stat
-                      icon="growth"
-                      label={t.net25}
-                      value={fmtInrCompact(res.cumulative[25] ?? 0, lang)}
-                    />
-                  </div>
+                  <Control label={t.panelWattage} value={`${res.panelWatt} W`}>
+                    <select
+                      value={res.panelWatt}
+                      onChange={(e) =>
+                        patchInputs(selected.id, {
+                          panelWatt: Number(e.target.value),
+                          panels: null,
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-white/[0.1] bg-[#0d0e0d] px-2 text-xs text-neutral-100 outline-none focus:border-[#d4f56a]/50"
+                    >
+                      {PANEL_WATT_OPTIONS.map((watt) => (
+                        <option key={watt} value={watt}>
+                          {watt} W
+                        </option>
+                      ))}
+                    </select>
+                  </Control>
+                </div>
 
-                  <div className="flex items-center justify-between gap-2 rounded-xl bg-accent px-3 py-1.5 text-xs">
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2 text-neutral-200">
+                    <span className="truncate">{t.subsidy}</span>
+                    <Switch
+                      checked={inp.subsidy}
+                      onCheckedChange={(v) => patchInputs(selected.id, { subsidy: v })}
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2 text-neutral-200">
+                    <span className="truncate">{t.netMetering}</span>
+                    <Switch
+                      checked={inp.netMetering ?? cfg.netMeteringDefault}
+                      onCheckedChange={(v) => patchInputs(selected.id, { netMetering: v })}
+                    />
+                  </label>
+                </div>
+
+                {/* 6 Stat Cards with 3D Icons */}
+                <div className="grid grid-cols-2 gap-2">
+                  <Stat
+                    icon="wallet"
+                    label={t.estMonthlySavings}
+                    value={`${fmtInrCompact(res.monthlySavings, lang)}${t.perMonthSuffix}`}
+                    accent
+                  />
+                  <Stat
+                    icon="wallet"
+                    label={t.estRemainingBill}
+                    value={`${fmtInrCompact(res.remainingMonthlyBill, lang)}${t.perMonthSuffix}`}
+                  />
+                  <Stat
+                    icon="clock"
+                    label={t.payback}
+                    value={`${fmt(res.payback, 1)} ${t.years}`}
+                  />
+                  <Stat icon="piggy" label={t.netCost} value={fmtInrCompact(res.netCost, lang)} />
+                  <Stat
+                    icon="growth"
+                    label={t.annualSavings}
+                    value={fmtInrCompact(res.annualSavings, lang)}
+                  />
+                  <Stat
+                    icon="growth"
+                    label={t.net25}
+                    value={fmtInrCompact(res.cumulative[25] ?? 0, lang)}
+                  />
+                </div>
+
+                {/* Bill Cover Bar + Subsidy */}
+                <div className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <BarChart3
                         className={cn(
                           "size-4",
-                          res.billCover > 1 ? "text-warning" : "text-primary",
+                          res.billCover > 1 ? "text-amber-300" : "text-[#d4f56a]",
                         )}
                       />
-                      <span className="font-bold tabular-nums">
+                      <span className="font-bold text-white tabular-nums">
                         <CountUp value={res.billCover * 100} />%
                       </span>
-                      <span className="text-muted-foreground">{t.billCover}</span>
+                      <span className="text-neutral-400">{t.billCover}</span>
                     </div>
                     {res.subsidy > 0 && (
-                      <span className="text-[11px] font-semibold text-primary tabular-nums">
+                      <span className="text-[11px] font-semibold text-[#d4f56a] tabular-nums">
                         −{fmtInrCompact(res.subsidy, lang)}
                       </span>
                     )}
                   </div>
-
-                  {res.oversized && (
-                    <p className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
-                      {t.oversizedWarning}
-                    </p>
-                  )}
-
-                  {/* Compact Tabbed Chart / Panel Grid / Formula Box (Zero Scroll) */}
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-4 gap-1 rounded-xl border border-border bg-background/50 p-1 text-[11px] font-semibold">
-                      {(
-                        [
-                          ["monthly", t.tabMonthly],
-                          ["savings", t.tabSavings],
-                          ["layout", t.tabLayout],
-                          ["math", t.tabMath],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => setArrayTab(id)}
-                          className={cn(
-                            "rounded-lg px-2 py-1 transition-colors",
-                            arrayTab === id
-                              ? "bg-primary text-primary-foreground"
-                              : "text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {arrayTab === "monthly" && (
-                      <div className="rounded-xl border border-border bg-background/45 p-2.5">
-                        <div className="h-28">
-                          <MonthlyBars values={res.monthly} labels={monthLabels} />
-                        </div>
-                      </div>
-                    )}
-                    {arrayTab === "savings" && (
-                      <div className="rounded-xl border border-border bg-background/45 p-2.5">
-                        <div className="h-28">
-                          <SavingsArea
-                            values={res.cumulative}
-                            breakEven={res.breakEvenYear}
-                            label={breakLabel}
-                          />
-                        </div>
-                      </div>
-                    )}
-                    {arrayTab === "layout" && (
-                      <PanelLayoutPreview
-                        count={res.panels}
-                        label={t.panelLayout}
-                        className="border-border/70 bg-background/40 p-3"
-                      />
-                    )}
-                    {arrayTab === "math" && (
-                      <div className="rounded-xl border border-border bg-background/45 p-3 text-xs">
-                        <div className="mb-1.5 font-semibold text-primary">{t.howCalculated}</div>
-                        <ul className="list-disc space-y-1 pl-4 text-[11px] text-muted-foreground">
-                          <li>
-                            {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² ×{" "}
-                            {res.usablePercent}%
-                          </li>
-                          <li>
-                            {t.assumptionPanel}: {res.panelWatt} W, ~{res.effectivePitchM2} m²/panel
-                          </li>
-                          <li>
-                            {t.assumptionSun}: {fmt(res.effectiveIrradiance)} ×{" "}
-                            {res.effectivePr.toFixed(2)} PR × {res.orientationFactor} orient
-                          </li>
-                          <li>
-                            {t.assumptionTariff}: ₹{res.tariff}/kWh
-                          </li>
-                        </ul>
-                      </div>
-                    )}
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                    <div
+                      className={cn(
+                        "h-full rounded-full transition-all duration-500",
+                        res.billCover > 1 ? "bg-amber-400" : "bg-[#d4f56a]",
+                      )}
+                      style={{ width: `${Math.min(100, Math.round(res.billCover * 100))}%` }}
+                    />
                   </div>
                 </div>
-              )}
 
-              {/* STEP 3: AI ADVISOR, EMI & INSTALLER QUOTES */}
-              {step === 3 && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <Sparkles className="size-4 text-primary" />
-                      <h2 className="text-sm font-bold tracking-wide text-primary">
-                        {t.stepAiQuotes}
-                      </h2>
-                    </div>
-                    <span className="max-w-[160px] truncate rounded-full bg-accent px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
-                      {selected.name}
-                    </span>
-                  </div>
+                {res.oversized && (
+                  <p className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                    {t.oversizedWarning}
+                  </p>
+                )}
 
-                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-background/50 p-1 text-xs font-semibold">
+                {/* Charts / Panel Layout / Math */}
+                <div className="space-y-2">
+                  <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.08] bg-[#141614] p-1 text-[11px] font-semibold">
                     {(
                       [
-                        ["ai", t.tabAi],
-                        ["calc", t.tabBillCalc],
-                        ["quote", t.tabQuotes],
+                        ["monthly", t.tabMonthly],
+                        ["savings", t.tabSavings],
+                        ["layout", t.tabLayout],
+                        ["math", t.tabMath],
                       ] as const
                     ).map(([id, label]) => (
                       <button
                         key={id}
                         type="button"
-                        onClick={() => setStep3Tab(id)}
+                        onClick={() => setArrayTab(id)}
                         className={cn(
                           "rounded-lg px-2 py-1.5 transition-colors",
-                          step3Tab === id
-                            ? "bg-primary text-primary-foreground"
-                            : "text-muted-foreground hover:text-foreground",
+                          arrayTab === id
+                            ? "bg-[#d4f56a] text-[#0c0d0c]"
+                            : "text-neutral-400 hover:text-neutral-100",
                         )}
                       >
                         {label}
@@ -1708,311 +1453,570 @@ function DashboardContent() {
                     ))}
                   </div>
 
-                  {step3Tab === "ai" && (
-                    <SolarAdvisor
-                      building={selected}
-                      inputs={inp}
-                      result={res}
-                      panelFit={panelFit}
-                      variant="card"
-                      compact
-                      className="border-border/70 bg-background/45 p-3.5"
+                  {arrayTab === "monthly" && (
+                    <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-2.5">
+                      <div className="h-32">
+                        <MonthlyBars values={res.monthly} labels={monthLabels} />
+                      </div>
+                    </div>
+                  )}
+                  {arrayTab === "savings" && (
+                    <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-2.5">
+                      <div className="h-32">
+                        <SavingsArea
+                          values={res.cumulative}
+                          breakEven={res.breakEvenYear}
+                          label={breakLabel}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {arrayTab === "layout" && (
+                    <PanelLayoutPreview
+                      count={res.panels}
+                      label={t.panelLayout}
+                      className="border-white/[0.08] bg-[#141614] p-3"
                     />
                   )}
-
-                  {step3Tab === "calc" && (
-                    <AiBillCalculator
-                      building={selected}
-                      inputs={inp}
-                      cfg={cfg}
-                      calibration={calibration ?? undefined}
-                      lang={lang}
-                      onApplyBill={(amt) => patchInputs(selected.id, { bill: amt, panels: null })}
-                      labels={{
-                        title: t.billCalcTitle,
-                        subtitle: t.billCalcSubtitle,
-                        currentBillLabel: t.currentBillLabel,
-                        billAfterSolar: t.billAfterSolar,
-                        monthlySavings: t.monthlySavings,
-                        annualSavings: t.annualSavingsCalc,
-                        recommendedSolar: t.recommendedSolarLabel,
-                        netAfterSubsidy: t.netAfterSubsidy,
-                        paybackAnd25Yr: t.paybackAnd25Yr,
-                        askAiBtn: t.billCalcBtn,
-                        loadingLabel: t.billCalcLoading,
-                        applyLabel: t.billCalcApply,
-                        appliedLabel: t.billCalcApplied,
-                        aiVerdictTitle: t.billCalcAiVerdict,
-                        roofCapNote: t.billCalcRoofCapNote,
-                        unitsTemplate: t.billCalcUnitsPerMonth,
-                        yearsUnit: t.years,
-                        panelsUnit: t.panels,
-                        aiErrorLabel: t.aiError,
-                      }}
-                      className="border-border/70 bg-background/40"
-                    />
-                  )}
-
-                  {step3Tab === "quote" && (
-                    <InstallerQuoteForm
-                      building={selected}
-                      title={t.installerQuotes}
-                      nameLabel={t.yourName}
-                      phoneLabel={t.phone}
-                      emailLabel={t.email}
-                      messageLabel={t.message}
-                      submitLabel={t.submit}
-                      successLabel={t.quoteSuccess}
-                      className="border-border/70 bg-background/40"
-                    />
+                  {arrayTab === "math" && (
+                    <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-3 text-xs">
+                      <div className="mb-1.5 font-semibold text-[#d4f56a]">{t.howCalculated}</div>
+                      <ul className="list-disc space-y-1 pl-4 text-[11px] text-neutral-400">
+                        <li>
+                          {t.assumptionArea}: {res.totalRoofArea.toFixed(1)} m² ×{" "}
+                          {res.usablePercent}%
+                        </li>
+                        <li>
+                          {t.assumptionPanel}: {res.panelWatt} W, ~{res.effectivePitchM2} m²/panel
+                        </li>
+                        <li>
+                          {t.assumptionSun}: {fmt(res.effectiveIrradiance)} ×{" "}
+                          {res.effectivePr.toFixed(2)} PR × {res.orientationFactor} orient
+                        </li>
+                        <li>
+                          {t.assumptionTariff}: ₹{res.tariff}/kWh
+                        </li>
+                      </ul>
+                    </div>
                   )}
                 </div>
-              )}
-            </aside>
-          ) : (
-            <div
-              className={cn(
-                "glass pointer-events-auto rounded-2xl p-4 text-sm text-muted-foreground lg:block",
-                mobileView === "card" ? "block" : "hidden",
-              )}
-            >
-              {t.pick}
-            </div>
-          )}
-        </div>
 
-        {/* Mobile Full-Map Controls + Compact Peek Card (< lg when map is active) */}
-        {mobileView === "map" && (
-          <div className="flex shrink-0 flex-col gap-2 lg:hidden">
-            <div className="pointer-events-auto flex items-center justify-end gap-1.5 self-end">
-              <button
-                type="button"
-                onClick={() => map.current?.zoomIn()}
-                title={t.zoomIn}
-                aria-label={t.zoomIn}
-                className="glass grid size-9 place-items-center rounded-xl transition-colors hover:text-primary"
-              >
-                <Plus className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => map.current?.zoomOut()}
-                title={t.zoomOut}
-                aria-label={t.zoomOut}
-                className="glass grid size-9 place-items-center rounded-xl transition-colors hover:text-primary"
-              >
-                <Minus className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={fullscreen}
-                title={t.fullscreen}
-                aria-label={t.fullscreen}
-                className="glass grid size-9 place-items-center rounded-xl transition-colors hover:text-primary"
-              >
-                <Maximize className="size-4" />
-              </button>
-            </div>
+                <RoiCalculatorCard
+                  building={selected}
+                  result={res}
+                  cfg={cfg}
+                  onAskAi={(prompt) => {
+                    setPendingAdvisorPrompt(prompt);
+                    setPanelTab("chat");
+                    setMobilePane("panel");
+                  }}
+                />
 
-            {res && selected ? (
-              <div className="glass pointer-events-auto flex w-full items-center justify-between gap-2.5 rounded-2xl border-primary/35 px-3 py-2.5 shadow-xl">
-                <button
-                  type="button"
-                  onClick={() => setMobileView("card")}
-                  className="min-w-0 flex-1 text-left"
+                <Button
+                  variant="outline"
+                  onClick={() => void downloadPdf()}
+                  className="w-full border-white/[0.1] bg-[#141614] text-neutral-100 hover:border-[#d4f56a]/40 hover:bg-[#1a1d1a] hover:text-[#d4f56a]"
                 >
-                  <div className="flex items-center gap-1.5">
-                    <Building2 className="size-3.5 shrink-0 text-primary" />
-                    <span className="truncate text-sm font-bold text-foreground">
-                      {selected.name}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground tabular-nums">
-                    <span>
-                      {res.panels} {t.panels}
-                    </span>
-                    <span>·</span>
-                    <span className="font-semibold text-foreground">
-                      {fmtInrCompact(res.netCost, lang)}
-                    </span>
-                    <span>·</span>
-                    <span className="font-semibold text-primary">
-                      −{fmtInrCompact(Math.round(res.annualSavings / 12), lang)}/mo
-                    </span>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileView("card")}
-                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full bg-primary px-3 text-xs font-bold text-primary-foreground shadow-sm"
-                >
-                  {t.mobileShowCard}
-                  <ChevronUp className="size-3.5" />
-                </button>
-              </div>
+                  <FileDown className="size-4 text-[#d4f56a]" />
+                  {t.pdf}
+                </Button>
+              </>
             ) : (
-              <div className="glass pointer-events-auto rounded-2xl px-3.5 py-2.5 text-xs text-muted-foreground">
+              <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-4 text-xs text-neutral-400">
                 {t.pick}
               </div>
             )}
           </div>
         )}
 
-        {/* Bottom Dock: Guided Hint Popover + Next/Back Step Pill + Map Zoom/Hints Controls */}
-        <div
-          className={cn(
-            "shrink-0 flex-col items-center gap-2 lg:relative lg:flex",
-            mobileView === "card" ? "flex" : "hidden",
-          )}
-        >
-          {showHints && (
-            <div className="glass pointer-events-auto hidden max-w-md rounded-2xl border-primary/35 px-4 py-3 text-xs shadow-xl lg:block">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-bold text-primary">
-                  <Sparkles className="size-3.5" />
-                  {t.hintTitles[step]}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowHints(false)}
-                  className="text-[11px] text-muted-foreground hover:text-foreground"
-                >
-                  ×
-                </button>
-              </div>
-              <p className="mt-1 leading-relaxed text-muted-foreground">{t.hintBodies[step]}</p>
-            </div>
-          )}
-
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            {/* Bottom-Left Solar Heat Scale Legend */}
-            <div className="hidden lg:flex lg:w-44 lg:items-center">
-              {showFlux && (
-                <div className="glass pointer-events-auto flex items-center gap-2 rounded-full px-3 py-1.5 text-[10px] font-semibold">
-                  <span className="text-muted-foreground">{t.heatLow}</span>
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-16 rounded-full border border-border bg-gradient-to-r from-background to-sun"
-                  />
-                  <span className="text-sun">{t.heatHigh}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Center Back / Next Guided Pill */}
-            <div className="glass pointer-events-auto mx-auto flex h-12 items-center gap-2 rounded-full border-primary/40 px-2 shadow-xl">
-              <button
-                type="button"
-                disabled={step === 0}
-                onClick={() => setStep((s) => Math.max(0, s - 1) as 0 | 1 | 2 | 3)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-3 text-xs font-semibold text-foreground transition-colors hover:bg-primary/20 hover:text-primary disabled:opacity-40"
-              >
-                <ArrowLeft className="size-3.5" />
-                {t.stepBack}
-              </button>
-
-              <div className="flex flex-col items-center px-2 sm:px-4">
-                <span className="whitespace-nowrap text-[11px] font-extrabold tracking-wider text-primary">
-                  {steps[step]}
-                </span>
-                <div className="mt-1 flex items-center gap-1.5">
-                  {steps.map((label, idx) => (
-                    <button
-                      key={label}
-                      type="button"
-                      aria-label={label}
-                      onClick={() => setStep(idx as 0 | 1 | 2 | 3)}
-                      className={cn(
-                        "h-1.5 rounded-full transition-all",
-                        idx === step
-                          ? "w-5 bg-primary"
-                          : "w-1.5 bg-muted-foreground/40 hover:bg-muted-foreground",
-                      )}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={step === 3}
-                onClick={() => setStep((s) => Math.min(3, s + 1) as 0 | 1 | 2 | 3)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-bold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
-              >
-                {t.stepNext}
-                <ArrowRight className="size-3.5" />
-              </button>
-            </div>
-
-            {/* Bottom-Right Compact Controls + Show Hints Switch (desktop; mobile uses map view buttons) */}
-            <div className="pointer-events-auto hidden items-center gap-1.5 lg:flex">
-              <label className="glass flex h-10 cursor-pointer items-center gap-2 rounded-full px-3 text-xs font-medium">
-                <HelpCircle className="size-3.5 text-primary" />
-                <span className="whitespace-nowrap">{t.showHints}</span>
-                <Switch checked={showHints} onCheckedChange={setShowHints} />
+        {/* Tab: Layers, Sources, Bill Calculator & Quotes */}
+        {panelTab === "layers" && (
+          <div className="sr-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 pb-20 lg:pb-4">
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2">
+                <span>{t.layerMask}</span>
+                <Switch checked={showMask} onCheckedChange={setShowMask} />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2">
+                <span>{t.layerFlux}</span>
+                <Switch checked={showFlux} onCheckedChange={setShowFlux} />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2">
+                <span>{t.layer3d}</span>
+                <Switch checked={is3d} onCheckedChange={setIs3d} />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2">
+                <span>{t.layerPanels}</span>
+                <Switch checked={showPanels} onCheckedChange={setShowPanels} />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2">
+                <span>{t.layerSatellite}</span>
+                <Switch
+                  checked={mapType === "satellite"}
+                  onCheckedChange={(v) => setMapType(v ? "satellite" : "roadmap")}
+                />
               </label>
               <button
                 type="button"
-                onClick={() => map.current?.zoomIn()}
-                title={t.zoomIn}
-                aria-label={t.zoomIn}
-                className="glass grid size-10 place-items-center rounded-xl transition-colors hover:text-primary"
+                onClick={() => {
+                  setIs3d(true);
+                  setHeading((h) => (h + 45) % 360);
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2 font-semibold text-neutral-200 transition-colors hover:border-[#d4f56a]/40 hover:text-[#d4f56a]"
               >
-                <Plus className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => map.current?.zoomOut()}
-                title={t.zoomOut}
-                aria-label={t.zoomOut}
-                className="glass grid size-10 place-items-center rounded-xl transition-colors hover:text-primary"
-              >
-                <Minus className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={fullscreen}
-                title={t.fullscreen}
-                aria-label={t.fullscreen}
-                className="glass grid size-10 place-items-center rounded-xl transition-colors hover:text-primary"
-              >
-                <Maximize className="size-4" />
+                <RotateCw className="size-3.5 text-[#d4f56a]" />
+                {t.layerRotate}
               </button>
             </div>
+
+            {res && selected && inp ? (
+              <>
+                <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-3">
+                  <Control
+                    label={t.solarFluxLabel}
+                    value={`${monthLabels[fluxMonth] ?? ""} · ${fmt(res.monthly[fluxMonth] ?? 0)} ${t.unitsUnit}`}
+                  >
+                    <Slider
+                      min={0}
+                      max={11}
+                      step={1}
+                      value={[fluxMonth]}
+                      onValueChange={([v]) => setFluxMonth(v ?? 2)}
+                    />
+                  </Control>
+                  <div className="mt-1.5 flex justify-between text-[10px] text-neutral-500">
+                    <span>{monthLabels[0]}</span>
+                    <span>{monthLabels[4]}</span>
+                    <span>{monthLabels[6]}</span>
+                    <span>{monthLabels[11]}</span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 rounded-xl border border-white/[0.08] bg-[#141614] p-3">
+                  <Control
+                    label={t.orientation}
+                    value={
+                      t[inp.orientation === "east-west" ? "eastWest" : (inp.orientation ?? "south")]
+                    }
+                  >
+                    <select
+                      value={inp.orientation ?? "south"}
+                      onChange={(e) =>
+                        patchInputs(selected.id, {
+                          orientation: e.target.value as "south" | "east-west" | "north",
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-white/[0.1] bg-[#0d0e0d] px-2 text-xs text-neutral-100 outline-none focus:border-[#d4f56a]/50"
+                    >
+                      <option value="south">{t.south}</option>
+                      <option value="east-west">{t.eastWest}</option>
+                      <option value="north">{t.north}</option>
+                    </select>
+                  </Control>
+
+                  <Control label={t.tilt} value={`${inp.roofTilt ?? 20}°`}>
+                    <div className="pt-2">
+                      <Slider
+                        min={0}
+                        max={45}
+                        step={1}
+                        value={[inp.roofTilt ?? 20]}
+                        onValueChange={([v]) => patchInputs(selected.id, { roofTilt: v ?? 20 })}
+                      />
+                    </div>
+                  </Control>
+                </div>
+
+                <div className="rounded-xl border border-white/[0.08] bg-[#141614] px-3 py-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-neutral-100">{t.gridFitLabel}</span>
+                    <span className="font-bold text-[#d4f56a] tabular-nums">
+                      {panelFit?.fittedCount ?? res.panels} ({panelFit?.rows ?? 0}×
+                      {panelFit?.cols ?? 0})
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-neutral-400">
+                    {t.roofAxisLabel}: {panelFit?.roofAxisDeg ?? 0}° · {t.panelSpecLabel}
+                  </p>
+                </div>
+
+                <BuildingDetailsCard
+                  building={selected}
+                  result={res}
+                  className="border-white/[0.08] bg-[#141614] p-3"
+                  labels={{
+                    details: t.details,
+                    floors: t.floors,
+                    height: t.height,
+                    roof: t.roofType,
+                    confidence: t.confidence,
+                    shading: t.shading,
+                    dataQuality: t.dataQuality,
+                    osm: "OSM ID",
+                    confidenceLevels: {
+                      High: t.confidenceHigh,
+                      Medium: t.confidenceMedium,
+                      Low: t.confidenceLow,
+                    },
+                  }}
+                />
+
+                {/* Data Sources & Terrain Relief */}
+                <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[#d4f56a]">
+                      {sourcesLoadingId === selected.id ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Globe className="size-3.5" />
+                      )}
+                      {t.dataSourcesTitle}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={sourcesLoadingId === selected.id}
+                      onClick={() => void runSolarSources(selected)}
+                      className="rounded-md border border-white/[0.1] bg-[#0d0e0d] px-2 py-0.5 text-[10px] font-semibold text-neutral-200 hover:border-[#d4f56a]/40 hover:text-[#d4f56a] disabled:opacity-50"
+                    >
+                      {sourcesLoadingId === selected.id ? "…" : t.analyze}
+                    </button>
+                  </div>
+
+                  {sourcesErrorId === selected.id ? (
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200">
+                      <span>{t.analysisFailed}</span>
+                      <button
+                        type="button"
+                        onClick={() => void runSolarSources(selected)}
+                        className="shrink-0 font-semibold text-[#d4f56a] underline-offset-2 hover:underline"
+                      >
+                        {t.retry}
+                      </button>
+                    </div>
+                  ) : sourcesLoadingId === selected.id && !sourcesReport ? (
+                    <p className="mt-1.5 text-[11px] text-neutral-400">{t.analyzingSources}</p>
+                  ) : sourcesReport ? (
+                    <div className="mt-2 space-y-2">
+                      <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                        <div className="rounded-lg border border-white/[0.07] bg-[#0d0e0d] px-2.5 py-1.5">
+                          <span className="block text-[10px] text-neutral-400">
+                            {t.terrainElevationLabel}
+                          </span>
+                          <b className="text-white tabular-nums">
+                            {sourcesReport.terrainElevationM !== null
+                              ? `${sourcesReport.terrainElevationM} m ASL`
+                              : "—"}
+                          </b>
+                        </div>
+                        <div className="rounded-lg border border-white/[0.07] bg-[#0d0e0d] px-2.5 py-1.5">
+                          <span className="block text-[10px] text-neutral-400">
+                            {t.horizonShadowLabel}
+                          </span>
+                          <b className="text-white tabular-nums">
+                            {(sourcesReport.horizonShadePct ?? 0).toFixed(1)}% /{" "}
+                            {(sourcesReport.neighborShadePct ?? 0).toFixed(1)}%
+                          </b>
+                        </div>
+                      </div>
+                      {sourcesReport.dsmGrid && (
+                        <DsmTerrainPreview
+                          grid={sourcesReport.dsmGrid}
+                          label={t.dsmReliefLabel}
+                          surfaceM={sourcesReport.dsmSurfaceM}
+                          groundM={sourcesReport.dsmGroundM}
+                          reliefM={sourcesReport.dsmReliefM}
+                        />
+                      )}
+                      <details className="rounded-lg border border-white/[0.07] bg-[#0d0e0d] px-2.5 py-1.5">
+                        <summary className="cursor-pointer select-none text-[10px] font-semibold text-neutral-400 hover:text-neutral-200">
+                          {t.technicalProofToggle}
+                        </summary>
+                        <div className="mt-1.5 space-y-1">
+                          {sourcesReport.providers.slice(0, 4).map((p) => (
+                            <div
+                              key={p.id}
+                              className="flex items-center justify-between gap-2 text-[10px]"
+                            >
+                              <span className="truncate text-neutral-400">{p.name}</span>
+                              <span
+                                className={cn(
+                                  "shrink-0 rounded px-1.5 py-0.5 font-semibold",
+                                  p.status === "measured"
+                                    ? "bg-[#d4f56a]/15 text-[#d4f56a]"
+                                    : p.status === "modelled"
+                                      ? "bg-amber-500/15 text-amber-300"
+                                      : "bg-white/[0.06] text-neutral-400",
+                                )}
+                              >
+                                {p.status === "measured"
+                                  ? t.sourceMeasured
+                                  : p.status === "modelled"
+                                    ? t.sourceModelled
+                                    : t.sourceUnavailable}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    </div>
+                  ) : null}
+                </div>
+
+                <AiBillCalculator
+                  building={selected}
+                  inputs={inp}
+                  cfg={cfg}
+                  calibration={calibration ?? undefined}
+                  lang={lang}
+                  onApplyBill={(amt) => patchInputs(selected.id, { bill: amt, panels: null })}
+                  labels={{
+                    title: t.billCalcTitle,
+                    subtitle: t.billCalcSubtitle,
+                    currentBillLabel: t.currentBillLabel,
+                    billAfterSolar: t.billAfterSolar,
+                    monthlySavings: t.monthlySavings,
+                    annualSavings: t.annualSavingsCalc,
+                    recommendedSolar: t.recommendedSolarLabel,
+                    netAfterSubsidy: t.netAfterSubsidy,
+                    paybackAnd25Yr: t.paybackAnd25Yr,
+                    askAiBtn: t.billCalcBtn,
+                    loadingLabel: t.billCalcLoading,
+                    applyLabel: t.billCalcApply,
+                    appliedLabel: t.billCalcApplied,
+                    aiVerdictTitle: t.billCalcAiVerdict,
+                    roofCapNote: t.billCalcRoofCapNote,
+                    unitsTemplate: t.billCalcUnitsPerMonth,
+                    yearsUnit: t.years,
+                    panelsUnit: t.panels,
+                    aiErrorLabel: t.aiError,
+                    perMonthSuffix: t.perMonthSuffix,
+                    perYearSuffix: t.perYearSuffix,
+                    billMinHint: t.billMinHint,
+                    billCappedNote: t.billCappedNote,
+                    retryLabel: t.retry,
+                  }}
+                  className="border-white/[0.08] bg-[#141614]"
+                />
+
+                <InstallerQuoteForm
+                  building={selected}
+                  title={t.installerQuotes}
+                  nameLabel={t.yourName}
+                  phoneLabel={t.phone}
+                  emailLabel={t.email}
+                  messageLabel={t.message}
+                  submitLabel={t.submit}
+                  successLabel={t.quoteSuccess}
+                  errorLabel={t.leadInvalidError}
+                  className="border-white/[0.08] bg-[#141614]"
+                />
+              </>
+            ) : (
+              <div className="rounded-xl border border-white/[0.08] bg-[#141614] p-4 text-xs text-neutral-400">
+                {t.pick}
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+
+      {/* Right Full-Bleed Google Map Pane */}
+      <div className="fixed inset-0 z-0 lg:left-[476px] xl:left-[516px]">
+        <MapView
+          buildings={visible}
+          analyzed={analyzed}
+          selectedId={selectedId}
+          selectedPanelCount={res?.panels}
+          mapType={mapType}
+          is3d={is3d}
+          heading={heading}
+          showFlux={showFlux}
+          showFocus={false}
+          showMask={showMask}
+          showPanels={showPanels}
+          fluxIntensity={fluxIntensity}
+          hasApiKey={Boolean(GOOGLE_MAPS_API_KEY)}
+          missingKeyLabel={t.mapMissingKey}
+          loadErrorLabel={t.mapLoadError}
+          refererErrorLabel={t.mapRefererError}
+          loadingMapLabel={t.loadingMap}
+          loadingSlowLabel={t.loadingMapSlow}
+          retryLabel={t.retry}
+          panelPolygons={panelFit?.panels}
+          colorScheme="dark"
+          onSelect={select}
+          onMapClick={(lat, lng) => void handleMapClick(lat, lng)}
+          onReady={handleMapReady}
+        />
+
+        {/* Top-left Zoom Control Box */}
+        <div className="pointer-events-auto absolute left-3 top-3 z-20 flex flex-col overflow-hidden rounded-lg border border-white/[0.12] bg-[#0d0e0d]/95 shadow-lg backdrop-blur">
+          <button
+            type="button"
+            onClick={() => map.current?.zoomIn()}
+            title={t.zoomIn}
+            aria-label={t.zoomIn}
+            className="grid size-8 place-items-center border-b border-white/[0.08] text-neutral-200 transition-colors hover:bg-white/[0.08] hover:text-[#d4f56a]"
+          >
+            <Plus className="size-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => map.current?.zoomOut()}
+            title={t.zoomOut}
+            aria-label={t.zoomOut}
+            className="grid size-8 place-items-center text-neutral-200 transition-colors hover:bg-white/[0.08] hover:text-[#d4f56a]"
+          >
+            <Minus className="size-4" />
+          </button>
+        </div>
+
+        {/* Solar Flux Legend */}
+        {showFlux && (
+          <div
+            className={cn(
+              "pointer-events-auto absolute top-3 z-20 hidden items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0d0e0d]/95 px-3 py-1.5 text-[10px] font-semibold backdrop-blur sm:flex",
+              popupOpen ? "left-14" : "right-3",
+            )}
+          >
+            <span className="text-neutral-400">{t.heatLow}</span>
+            <span
+              aria-hidden="true"
+              className="h-2 w-16 rounded-full border border-white/10 bg-gradient-to-r from-[#1a1d1a] via-amber-400 to-[#d4f56a]"
+            />
+            <span className="text-[#d4f56a]">{t.heatHigh}</span>
+          </div>
+        )}
+
+        {/* Compact Marker Popup Card (photo, panel circle gauge, monthly electricity chart) */}
+        {popupOpen && selected && res && (
+          <div className="pointer-events-auto absolute inset-x-3 bottom-[76px] z-30 lg:inset-x-auto lg:bottom-auto lg:right-4 lg:top-4">
+            <MapRoofPopupCard
+              building={selected}
+              result={res}
+              panelFit={panelFit}
+              lang={lang}
+              onClose={() => setPopupOpen(false)}
+              onOpenInfo={() => {
+                setPanelTab("info");
+                setMobilePane("panel");
+              }}
+              onOpenChat={() => {
+                setPanelTab("chat");
+                setMobilePane("panel");
+              }}
+            />
+          </div>
+        )}
+
+        {/* Bottom Matte-Dark Summary & Map Controls Bar */}
+        <div className="pointer-events-auto absolute inset-x-3 bottom-3 z-20 flex h-12 items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-[#0d0e0d]/95 px-3 shadow-2xl backdrop-blur">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-bold text-white tabular-nums">
+              <Building2 className="size-3.5 text-[#d4f56a]" />
+              {t.aiResultsCount.replace("{n}", String(visible.length))}
+            </span>
+            {selected && res && (
+              <>
+                <span className="hidden h-4 w-px bg-white/[0.1] sm:inline-block" />
+                <button
+                  type="button"
+                  onClick={() => setPopupOpen((v) => !v)}
+                  className={cn(
+                    "hidden min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold transition-colors sm:inline-flex",
+                    popupOpen
+                      ? "bg-[#d4f56a]/15 text-[#d4f56a]"
+                      : "text-neutral-200 hover:bg-white/[0.06] hover:text-[#d4f56a]",
+                  )}
+                >
+                  <span className="truncate max-w-[160px]">{selected.name}</span>
+                  <span className="shrink-0 text-[11px] text-[#d4f56a] tabular-nums">
+                    {res.panels}p
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setShowPanels((v) => !v)}
+              title={t.layerPanels}
+              aria-label={t.layerPanels}
+              aria-pressed={showPanels}
+              className={cn(
+                "grid size-8 place-items-center rounded-lg transition-colors",
+                showPanels
+                  ? "bg-[#d4f56a]/20 text-[#d4f56a]"
+                  : "text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100",
+              )}
+            >
+              <LayoutGrid className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIs3d((v) => !v)}
+              title={t.layer3d}
+              aria-label={t.layer3d}
+              aria-pressed={is3d}
+              className={cn(
+                "grid size-8 place-items-center rounded-lg transition-colors",
+                is3d
+                  ? "bg-[#d4f56a]/20 text-[#d4f56a]"
+                  : "text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100",
+              )}
+            >
+              <Box className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIs3d(true);
+                setHeading((h) => (h + 45) % 360);
+              }}
+              title={t.layerRotate}
+              aria-label={t.layerRotate}
+              className="hidden size-8 place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-[#d4f56a] sm:grid"
+            >
+              <RotateCw className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMapType((m) => (m === "satellite" ? "roadmap" : "satellite"))}
+              title={t.layerSatellite}
+              aria-label={t.layerSatellite}
+              aria-pressed={mapType === "satellite"}
+              className={cn(
+                "grid size-8 place-items-center rounded-lg transition-colors",
+                mapType === "satellite"
+                  ? "bg-[#d4f56a]/20 text-[#d4f56a]"
+                  : "text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-100",
+              )}
+            >
+              <Layers className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void downloadPdf()}
+              title={t.pdf}
+              aria-label={t.pdf}
+              className="hidden size-8 place-items-center rounded-lg text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-[#d4f56a] sm:grid"
+            >
+              <FileDown className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobilePane("panel")}
+              className="inline-flex h-8 items-center gap-1 rounded-lg bg-[#d4f56a] px-2.5 text-[11px] font-bold text-[#0c0d0c] lg:hidden"
+            >
+              <MessageSquareText className="size-3.5" />
+              <span>{t.panelTabChat}</span>
+            </button>
           </div>
         </div>
       </div>
     </div>
-  );
-}
-
-function LayerDockButton({
-  active,
-  icon: Icon,
-  label,
-  onClick,
-}: {
-  active: boolean;
-  icon: typeof Sun;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      title={label}
-      className={cn(
-        "flex w-9 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[9px] font-semibold transition-colors lg:w-12 lg:gap-1 lg:py-2 lg:text-[10px]",
-        active
-          ? "bg-primary/20 text-primary ring-1 ring-primary/40"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
-    >
-      <Icon className="size-3.5 lg:size-4" />
-      <span className="leading-none">{label}</span>
-    </button>
   );
 }
 
@@ -2029,11 +2033,15 @@ function InsightRow({
 }) {
   return (
     <div className="flex items-center justify-between gap-2">
-      <span className="flex items-center gap-2 text-muted-foreground">
+      <span className="flex min-w-0 items-center gap-2 text-neutral-400">
         <Icon3d name={icon} className={cn("size-5", !accent && "opacity-90")} />
         <span className="truncate">{label}</span>
       </span>
-      <span className="font-bold tabular-nums text-foreground">{value}</span>
+      <span
+        className={cn("shrink-0 font-bold tabular-nums", accent ? "text-[#d4f56a]" : "text-white")}
+      >
+        {value}
+      </span>
     </div>
   );
 }
@@ -2055,11 +2063,18 @@ function GaugeCard({
   const r = 24;
   const c = 2 * Math.PI * r;
   return (
-    <div className="flex flex-col items-center rounded-xl border border-border bg-background/45 p-3 text-center">
-      <span className="text-[11px] font-medium text-muted-foreground">{title}</span>
+    <div className="flex flex-col items-center rounded-xl border border-white/[0.07] bg-[#0d0e0d] p-3 text-center">
+      <span className="text-[11px] font-medium text-neutral-400">{title}</span>
       <div className="relative my-2 grid size-16 place-items-center">
         <svg width={64} height={64} className="-rotate-90">
-          <circle cx={32} cy={32} r={r} fill="none" strokeWidth={4} className="stroke-border" />
+          <circle
+            cx={32}
+            cy={32}
+            r={r}
+            fill="none"
+            strokeWidth={4}
+            className="stroke-white/[0.1]"
+          />
           <circle
             cx={32}
             cy={32}
@@ -2071,25 +2086,47 @@ function GaugeCard({
             strokeDashoffset={c * (1 - clamped / 100)}
             className={cn(
               "transition-[stroke-dashoffset] duration-700 ease-out",
-              tone === "lime" ? "stroke-primary" : "stroke-foreground",
+              tone === "lime" ? "stroke-[#d4f56a]" : "stroke-emerald-400",
             )}
           />
         </svg>
         <Icon3d name={icon} className="absolute size-8" />
       </div>
-      <span className="text-xs font-extrabold tabular-nums text-foreground">{value}</span>
+      <span className="text-xs font-extrabold text-white tabular-nums">{value}</span>
     </div>
   );
 }
 
-function Stat({ icon, label, value }: { icon: Icon3dName; label: string; value: string }) {
+function Stat({
+  icon,
+  label,
+  value,
+  accent,
+}: {
+  icon: Icon3dName;
+  label: string;
+  value: string;
+  accent?: boolean;
+}) {
   return (
-    <div className="rounded-xl border border-border bg-background/45 p-2.5">
-      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+    <div
+      className={cn(
+        "rounded-xl border p-2.5",
+        accent ? "border-[#d4f56a]/30 bg-[#d4f56a]/[0.08]" : "border-white/[0.08] bg-[#141614]",
+      )}
+    >
+      <div className="flex items-center gap-1.5 text-[11px] text-neutral-400">
         <Icon3d name={icon} className="size-5" />
         <span className="truncate">{label}</span>
       </div>
-      <div className="mt-1 text-sm font-bold tabular-nums text-foreground">{value}</div>
+      <div
+        className={cn(
+          "mt-1 text-sm font-bold tabular-nums",
+          accent ? "text-[#d4f56a]" : "text-white",
+        )}
+      >
+        {value}
+      </div>
     </div>
   );
 }
@@ -2106,8 +2143,8 @@ function Control({
   return (
     <div>
       <div className="mb-2 flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-bold tabular-nums text-primary">{value}</span>
+        <span className="text-neutral-400">{label}</span>
+        <span className="font-bold text-[#d4f56a] tabular-nums">{value}</span>
       </div>
       {children}
     </div>
