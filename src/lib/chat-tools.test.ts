@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requestedSolarCards, validChatFile } from "./chat-tools";
+import { normalizeExtractedBill, requestedSolarCards, validChatFile } from "./chat-tools";
 describe("chat tools", () => {
   it("shows savings cards when requested", () =>
     expect(requestedSolarCards("Show monthly savings")).toEqual(["savings"]));
@@ -15,5 +15,12 @@ describe("chat tools", () => {
     expect(validChatFile({ type: "image/svg+xml", size: 100 })).toBe(false);
     expect(validChatFile({ type: "image/png", size: 5 * 1024 * 1024 + 1 })).toBe(false);
     expect(validChatFile({ type: "application/pdf", size: 0 })).toBe(false);
+  });
+  it("clamps extracted electricity bill amounts realistically", () => {
+    expect(normalizeExtractedBill(4850.6)).toBe(4851);
+    expect(normalizeExtractedBill("₹ 12,400")).toBe(12400);
+    expect(normalizeExtractedBill(250)).toBeNull();
+    expect(normalizeExtractedBill(9_000_000)).toBeNull();
+    expect(normalizeExtractedBill("unreadable")).toBeNull();
   });
 });

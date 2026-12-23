@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
+  analyzeChatAttachments,
   fetchSolarResearch,
   streamSolarAdvisor,
   type SolarAdvisorContext,
@@ -33,11 +34,15 @@ import { AiThinkingWave } from "./LoadingHud";
 import { ChatTools, AttachmentPreviews } from "./ChatTools";
 import { ChatEstimateCards } from "./ChatEstimateCards";
 import {
+  normalizeExtractedBill,
+  prepareAttachmentForAi,
   requestedSolarCards,
   validChatFile,
   type ChatAttachment,
   type SolarChatCard,
 } from "@/lib/chat-tools";
+import { useSpeechRecognition } from "@/lib/use-speech-recognition";
+import { VoiceMicButton, speechErrorMessage } from "./VoiceMicButton";
 
 interface Message {
   id: string;
@@ -45,6 +50,10 @@ interface Message {
   content: string;
   attachments?: ChatAttachment[];
   estimate?: { cards: SolarChatCard[]; building: Building; result: Result };
+  extractedBillInr?: number | null;
+  extractedUnitsKwh?: number | null;
+  extractedLoadKw?: number | null;
+  appliedBill?: boolean;
 }
 
 interface SolarAdvisorProps {
@@ -79,7 +88,7 @@ export function SolarAdvisor({
   onSelectPlace,
 }: SolarAdvisorProps) {
   const isFull = variant === "full";
-  const { lang, t, researchMap, saveResearch } = useSolar();
+  const { lang, t, researchMap, saveResearch, patchInputs } = useSolar();
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -109,13 +118,20 @@ export function SolarAdvisor({
     const previews = incoming.map((file) => {
       const url = URL.createObjectURL(file);
       fileUrls.current.add(url);
-      return { id: crypto.randomUUID(), name: file.name, type: file.type, url };
+      return { id: crypto.randomUUID(), name: file.name, type: file.type, url, file };
     });
     setAttachments((prev) => [...prev, ...previews]);
     setError(null);
   };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const chatSpeech = useSpeechRecognition({
+    lang,
+    maxLength: 600,
+    onTranscript: (text) => {
+      setDraft(text);
+    },
+  });
 
   const research: SolarResearchResult | undefined = building ? researchMap[building.id] : undefined;
 
@@ -162,10 +178,12 @@ export function SolarAdvisor({
 
   useEffect(() => {
     abortRef.current?.abort();
+    chatSpeech.stop();
     setMessages([]);
     clearFiles();
     setError(null);
     setStreaming(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [building?.id]);
 
   useEffect(() => {
@@ -242,13 +260,17 @@ export function SolarAdvisor({
 
   const sendQuestion = async (rawQuestion: string) => {
     const q = rawQuestion.trim();
-    if (streaming || (q.length < 2 && attachments.length === 0)) return;
+    const pendingAttachments = [...attachments];
+    if (streaming || (q.length < 2 && pendingAttachments.length === 0)) return;
 
+    const displayAttachments: ChatAttachment[] = pendingAttachments.map(
+      ({ file: _f, ...rest }) => rest,
+    );
     const userMsg: Message = {
       id: `u-${Date.now()}`,
       role: "user",
       content: q,
-      attachments,
+      ...(displayAttachments.length > 0 ? { attachments: displayAttachments } : {}),
     };
     const assistantId = `a-${Date.now() + 1}`;
     const nextHistory = messages
@@ -262,12 +284,6 @@ export function SolarAdvisor({
     const cards = requestedSolarCards(q);
     const estimate = cards.length && building && result ? { cards, building, result } : undefined;
     setAttachments([]);
-    if (q.length < 2) {
-      setMessages((prev) => [...prev, userMsg]);
-      setDraft("");
-      setError(null);
-      return;
-    }
     setMessages((prev) => [
       ...prev,
       userMsg,
@@ -282,20 +298,50 @@ export function SolarAdvisor({
     abortRef.current = controller;
 
     try {
-      await streamSolarAdvisor(
-        {
-          question: q,
-          lang,
-          history: nextHistory,
-          ...(context ? { context } : {}),
-        },
-        (delta) => {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + delta } : m)),
-          );
-        },
-        controller.signal,
-      );
+      if (pendingAttachments.length > 0) {
+        const filesToAnalyze = pendingAttachments
+          .map((item) => item.file)
+          .filter((f): f is File => Boolean(f));
+        const prepared = await Promise.all(filesToAnalyze.map((f) => prepareAttachmentForAi(f)));
+        const analysis = await analyzeChatAttachments(
+          {
+            ...(q.length >= 2 ? { question: q } : {}),
+            lang,
+            attachments: prepared,
+            ...(context ? { context } : {}),
+          },
+          controller.signal,
+        );
+        const billVal = normalizeExtractedBill(analysis.extractedBillInr);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  content: analysis.reply,
+                  extractedBillInr: billVal,
+                  extractedUnitsKwh: analysis.extractedUnitsKwh,
+                  extractedLoadKw: analysis.extractedLoadKw,
+                }
+              : m,
+          ),
+        );
+      } else {
+        await streamSolarAdvisor(
+          {
+            question: q,
+            lang,
+            history: nextHistory,
+            ...(context ? { context } : {}),
+          },
+          (delta) => {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + delta } : m)),
+            );
+          },
+          controller.signal,
+        );
+      }
     } catch (err) {
       if ((err as Error).name === "AbortError") return;
       const msg = err instanceof Error ? err.message : "";
@@ -649,6 +695,47 @@ export function SolarAdvisor({
                     ) : streaming ? (
                       <AiThinkingWave label={t.aiThinking} />
                     ) : null}
+                    {m.extractedBillInr && m.extractedBillInr >= 500 && building && (
+                      <div className="mt-3 pt-2.5 border-t border-white/[0.08]">
+                        <button
+                          type="button"
+                          disabled={m.appliedBill}
+                          onClick={() => {
+                            patchInputs(building.id, {
+                              bill: m.extractedBillInr!,
+                              panels: null,
+                            });
+                            setMessages((prev) =>
+                              prev.map((item) =>
+                                item.id === m.id ? { ...item, appliedBill: true } : item,
+                              ),
+                            );
+                          }}
+                          className={cn(
+                            "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition-colors",
+                            m.appliedBill
+                              ? "border border-[#d4f56a]/40 bg-[#d4f56a]/15 text-[#d4f56a]"
+                              : "bg-[#d4f56a] text-[#0c0d0c] hover:bg-[#bef264]",
+                          )}
+                        >
+                          {m.appliedBill ? (
+                            <>
+                              <CheckCircle2 className="size-3.5" />
+                              <span>
+                                {t.aiBillApplied.replace("{amount}", fmt(m.extractedBillInr))}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <IndianRupee className="size-3.5" />
+                              <span>
+                                {t.aiApplyBillBtn.replace("{amount}", fmt(m.extractedBillInr))}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {m.content && (
                     <div className="flex items-center gap-2 pl-1">
@@ -730,7 +817,7 @@ export function SolarAdvisor({
                     setAttachments((prev) => prev.filter((file) => file.id !== id));
                   }}
                 />
-                <p className="text-[10px] text-muted-foreground">{t.aiPreviewOnly}</p>
+                <p className="text-[10px] text-neutral-400">{t.aiAnalyzeAttachmentHint}</p>
               </div>
             )}
             <input
@@ -750,6 +837,8 @@ export function SolarAdvisor({
                   onSelectPlace={onSelectPlace}
                   onReset={() => {
                     abortRef.current?.abort();
+                    chatSpeech.stop();
+                    chatSpeech.clearError();
                     setMessages([]);
                     clearFiles();
                     setError(null);
@@ -774,20 +863,40 @@ export function SolarAdvisor({
                 )}
               </div>
 
-              <button
-                type="submit"
-                disabled={streaming || (draft.trim().length < 2 && attachments.length === 0)}
-                aria-label={t.aiSend}
-                title={t.aiSend}
-                className="grid size-8 shrink-0 place-items-center rounded-full bg-[#d4f56a] text-[#0a0b0a] transition-colors hover:bg-[#bef264] disabled:bg-white/[0.08] disabled:text-neutral-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
-              >
-                {streaming ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <ArrowUp className="size-4" />
-                )}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <VoiceMicButton
+                  listening={chatSpeech.listening}
+                  supported={chatSpeech.supported}
+                  disabled={streaming}
+                  t={t}
+                  onClick={() => chatSpeech.toggle(draft)}
+                />
+                <button
+                  type="submit"
+                  disabled={streaming || (draft.trim().length < 2 && attachments.length === 0)}
+                  aria-label={t.aiSend}
+                  title={t.aiSend}
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-[#d4f56a] text-[#0a0b0a] transition-colors hover:bg-[#bef264] disabled:bg-white/[0.08] disabled:text-neutral-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+                >
+                  {streaming ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <ArrowUp className="size-4" />
+                  )}
+                </button>
+              </div>
             </div>
+            {(chatSpeech.listening || chatSpeech.error) && (
+              <p
+                role={chatSpeech.error ? "alert" : "status"}
+                className={cn(
+                  "mt-2 text-[11px]",
+                  chatSpeech.error ? "text-amber-300" : "text-[#d4f56a]",
+                )}
+              >
+                {chatSpeech.error ? speechErrorMessage(chatSpeech.error, t) : t.voiceListening}
+              </p>
+            )}
           </form>
           {building && result && (
             <div className="mt-2 flex flex-wrap gap-1.5">
@@ -809,36 +918,55 @@ export function SolarAdvisor({
           </p>
         </div>
       ) : (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void sendQuestion(draft);
-          }}
-          className="mt-3 flex shrink-0 items-center gap-2"
-        >
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={t.aiPlaceholder}
-            aria-label={t.aiPlaceholder}
-            maxLength={600}
-            className="h-9 min-w-0 flex-1 rounded-xl border border-border bg-background/70 px-3 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
-          />
-          <Button
-            type="submit"
-            size="sm"
-            disabled={streaming || (draft.trim().length < 2 && attachments.length === 0)}
-            aria-label={t.aiSend}
-            className="h-9 shrink-0 rounded-xl px-3"
+        <div className="mt-3 shrink-0 space-y-1.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              chatSpeech.stop();
+              void sendQuestion(draft);
+            }}
+            className="flex items-center gap-2"
           >
-            {streaming ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Send className="size-3.5" />
-            )}
-            <span className="hidden sm:inline">{t.aiSend}</span>
-          </Button>
-        </form>
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={t.aiPlaceholder}
+              aria-label={t.aiPlaceholder}
+              maxLength={600}
+              className="h-9 min-w-0 flex-1 rounded-xl border border-border bg-background/70 px-3 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
+            />
+            <VoiceMicButton
+              listening={chatSpeech.listening}
+              supported={chatSpeech.supported}
+              disabled={streaming}
+              t={t}
+              onClick={() => chatSpeech.toggle(draft)}
+              className="size-9 rounded-xl"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={streaming || (draft.trim().length < 2 && attachments.length === 0)}
+              aria-label={t.aiSend}
+              className="h-9 shrink-0 rounded-xl px-3"
+            >
+              {streaming ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Send className="size-3.5" />
+              )}
+              <span className="hidden sm:inline">{t.aiSend}</span>
+            </Button>
+          </form>
+          {(chatSpeech.listening || chatSpeech.error) && (
+            <p
+              role={chatSpeech.error ? "alert" : "status"}
+              className={cn("text-[11px]", chatSpeech.error ? "text-amber-300" : "text-primary")}
+            >
+              {chatSpeech.error ? speechErrorMessage(chatSpeech.error, t) : t.voiceListening}
+            </p>
+          )}
+        </div>
       )}
     </section>
   );

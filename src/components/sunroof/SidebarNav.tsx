@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Building2,
   Calculator,
@@ -7,6 +7,7 @@ import {
   Globe,
   MessageSquareText,
   Settings,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
@@ -14,16 +15,27 @@ import { BrandLogo } from "./BrandLogo";
 
 export function SidebarNav({
   onDashboardClick,
+  onQuickSetupClick,
   showLangToggle = true,
   hideMobile = false,
 }: {
   onDashboardClick?: () => void;
+  onQuickSetupClick?: () => void;
   tone?: "dark" | "light";
   showLangToggle?: boolean;
   hideMobile?: boolean;
 }) {
   const { lang, setLang, t } = useSolar();
+  const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+
+  const handleQuickSetup = () => {
+    if (onQuickSetupClick) {
+      onQuickSetupClick();
+    } else {
+      void navigate({ to: "/", search: { setup: "1" } as Record<string, string> });
+    }
+  };
 
   const items = [
     {
@@ -102,17 +114,28 @@ export function SidebarNav({
           ))}
         </div>
 
-        {showLangToggle && (
+        <div className="flex flex-col items-center gap-2">
           <button
             type="button"
-            onClick={() => setLang(lang === "en" ? "mr" : "en")}
-            title={lang === "en" ? "मराठी" : "English"}
-            aria-label={lang === "en" ? "Switch to Marathi" : "Switch to English"}
-            className="grid size-9 place-items-center rounded-full border border-[#d4f56a]/30 bg-[#151814] text-[#d4f56a] transition-colors hover:border-[#d4f56a]/60 hover:bg-[#d4f56a]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+            onClick={handleQuickSetup}
+            title={t.quickSetupSidebar}
+            aria-label={t.quickSetupSidebar}
+            className="grid size-9 place-items-center rounded-full border border-white/[0.1] bg-[#141614] text-neutral-300 transition-colors hover:border-[#d4f56a]/50 hover:bg-[#d4f56a]/15 hover:text-[#d4f56a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
           >
-            <Globe className="size-4" />
+            <SlidersHorizontal className="size-4" />
           </button>
-        )}
+          {showLangToggle && (
+            <button
+              type="button"
+              onClick={() => setLang(lang === "en" ? "mr" : "en")}
+              title={lang === "en" ? "मराठी" : "English"}
+              aria-label={lang === "en" ? "Switch to Marathi" : "Switch to English"}
+              className="grid size-9 place-items-center rounded-full border border-[#d4f56a]/30 bg-[#151814] text-[#d4f56a] transition-colors hover:border-[#d4f56a]/60 hover:bg-[#d4f56a]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+            >
+              <Globe className="size-4" />
+            </button>
+          )}
+        </div>
       </nav>
 
       {/* Mobile: flush dark obsidian bottom bar */}

@@ -14,6 +14,8 @@ import {
   DEFAULT_CONFIG,
   calc,
   defaultInputs,
+  estimateBaselineBill,
+  estimateSuitability,
   footprintPolygon,
   type Building,
   type BuildingType,
@@ -45,6 +47,7 @@ interface SolarContextValue {
   resetCfg: () => void;
   buildings: Building[];
   addBuildings: (incoming: Building[]) => void;
+  updateBuildingFootprint: (id: string, footprint: number) => void;
   types: Set<BuildingType>;
   setTypes: React.Dispatch<React.SetStateAction<Set<BuildingType>>>;
   toggleType: (ty: BuildingType) => void;
@@ -155,7 +158,7 @@ export function SolarProvider({ children }: { children: ReactNode }) {
         inputs,
         analyzed: Array.from(analyzed),
         selectedId,
-        liveBuildings: liveBuildings.slice(0, 60),
+        liveBuildings: liveBuildings.slice(-120),
         sizingMap,
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -182,8 +185,24 @@ export function SolarProvider({ children }: { children: ReactNode }) {
           existing.set(item.id, item);
         }
       }
-      return Array.from(existing.values()).slice(-60);
+      return Array.from(existing.values()).slice(-120);
     });
+  }, []);
+
+  const updateBuildingFootprint = useCallback((id: string, footprint: number) => {
+    if (!id.startsWith("pin-")) return;
+    const clamped = Math.max(15, Math.min(1500, Math.round(footprint)));
+    setLiveBuildings((prev) =>
+      prev.map((b) => {
+        if (b.id !== id) return b;
+        return {
+          ...b,
+          footprint: clamped,
+          suitability: estimateSuitability(clamped, b.polygon?.length ?? 4),
+          bill: estimateBaselineBill(b.type, clamped, b.levels ?? 2),
+        };
+      }),
+    );
   }, []);
 
   const t = STRINGS[lang];
@@ -724,6 +743,7 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     resetCfg,
     buildings,
     addBuildings,
+    updateBuildingFootprint,
     types,
     setTypes,
     toggleType,

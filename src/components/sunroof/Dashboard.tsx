@@ -36,6 +36,7 @@ import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings
 import {
   THANE_BOUNDS,
   calc,
+  createPinnedThaneBuilding,
   defaultInputs,
   estimateBillScenario,
   fitPanelsOnRoof,
@@ -52,6 +53,8 @@ import { SidebarNav } from "./SidebarNav";
 import { SolarAdvisor } from "./SolarAdvisor";
 import { RoiCalculatorCard } from "./RoiCalculatorCard";
 import { MapRoofPopupCard } from "./MapRoofPopupCard";
+import { VoiceMicButton, speechErrorMessage } from "./VoiceMicButton";
+import { useSpeechRecognition } from "@/lib/use-speech-recognition";
 import { CountUp } from "./bits";
 import { MonthlyBars, SavingsArea } from "./charts";
 import {
@@ -90,6 +93,7 @@ function DashboardContent() {
     cfg,
     buildings,
     addBuildings,
+    updateBuildingFootprint,
     types,
     setTypes,
     toggleType,
@@ -126,6 +130,16 @@ function DashboardContent() {
 
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const searchSpeech = useSpeechRecognition({
+    lang,
+    maxLength: 140,
+    onTranscript: (text) => {
+      setQuery(text);
+      setOsmResults([]);
+      setGoogleResults([]);
+      setSearchOpen(true);
+    },
+  });
   const [osmResults, setOsmResults] = useState<Building[]>([]);
   const [googleResults, setGoogleResults] = useState<
     Array<{ id: string; name: string; address: string; lat: number; lng: number }>
@@ -136,6 +150,24 @@ function DashboardContent() {
   const [mobilePane, setMobilePane] = useState<"panel" | "map">("panel");
   const [popupOpen, setPopupOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("setup") === "1") {
+        setShowOnboarding(true);
+        params.delete("setup");
+        const nextSearch = params.toString();
+        window.history.replaceState(
+          null,
+          "",
+          `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`,
+        );
+      }
+    } catch {
+      // Ignore URL access errors
+    }
+  }, []);
   const [radarTransition, setRadarTransition] = useState<{
     building: Building;
     monthlyBillInr: number;
@@ -489,6 +521,17 @@ function DashboardContent() {
         const found = await lookupOsmBuildingAtPoint({ data: { lat, lng } });
         if (found) {
           focusBuilding(found);
+        } else if (isInsideThaneCity(lat, lng)) {
+          const pin = createPinnedThaneBuilding({
+            lat,
+            lng,
+            name: t.customPinName,
+            address: "Thane, Maharashtra",
+            type: "residential",
+          });
+          focusBuilding(pin);
+          setPanelTab("info");
+          setMapNotice(t.customPinNotice);
         } else {
           setMapNotice(t.osmNoBuildingAtPoint);
         }
@@ -498,7 +541,7 @@ function DashboardContent() {
         setLoadingArea(false);
       }
     },
-    [focusBuilding, t.osmNoBuildingAtPoint],
+    [focusBuilding, t.customPinName, t.customPinNotice, t.osmNoBuildingAtPoint],
   );
 
   const fetchedSourcesRef = useRef<Set<string>>(new Set());
@@ -753,6 +796,7 @@ function DashboardContent() {
       <SidebarNav
         showLangToggle
         hideMobile={mobilePane === "panel" && panelTab === "chat"}
+        onQuickSetupClick={() => setShowOnboarding(true)}
         onDashboardClick={() => {
           setPanelTab("chat");
           setMobilePane("panel");
@@ -838,7 +882,27 @@ function DashboardContent() {
                 {searchingOsm && (
                   <Loader2 className="size-4 shrink-0 animate-spin text-[#d4f56a]" />
                 )}
+                <VoiceMicButton
+                  listening={searchSpeech.listening}
+                  supported={searchSpeech.supported}
+                  t={t}
+                  onClick={() => searchSpeech.toggle(query)}
+                  className="size-7"
+                />
               </div>
+              {(searchSpeech.listening || searchSpeech.error) && (
+                <p
+                  role={searchSpeech.error ? "alert" : "status"}
+                  className={cn(
+                    "mt-1 px-1 text-[11px]",
+                    searchSpeech.error ? "text-amber-300" : "text-[#d4f56a]",
+                  )}
+                >
+                  {searchSpeech.error
+                    ? speechErrorMessage(searchSpeech.error, t)
+                    : t.voiceListening}
+                </p>
+              )}
 
               {searchOpen && (
                 <div className="sr-scrollbar absolute inset-x-0 top-11 z-40 max-h-72 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#141614] p-1.5 shadow-2xl">
@@ -1227,6 +1291,21 @@ function DashboardContent() {
                       tone="emerald"
                     />
                   </div>
+
+                  {selected.id.startsWith("pin-") && (
+                    <Control label={t.customRoofAreaLabel} value={`${fmt(selected.footprint)} m²`}>
+                      <Slider
+                        min={15}
+                        max={1500}
+                        step={5}
+                        value={[Math.min(1500, Math.max(15, Math.round(selected.footprint)))]}
+                        onValueChange={([v]) => {
+                          if (v !== undefined) updateBuildingFootprint(selected.id, v);
+                        }}
+                      />
+                      <p className="text-[10px] text-neutral-400">{t.customRoofAreaHint}</p>
+                    </Control>
+                  )}
 
                   <Control
                     label={t.panelCount}

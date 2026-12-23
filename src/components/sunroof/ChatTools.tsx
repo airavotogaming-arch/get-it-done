@@ -9,6 +9,8 @@ import type { ChatAttachment } from "@/lib/chat-tools";
 import type { Strings } from "@/lib/i18n";
 import type { Building } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
+import { useSpeechRecognition } from "@/lib/use-speech-recognition";
+import { VoiceMicButton, speechErrorMessage } from "./VoiceMicButton";
 
 export function AttachmentPreviews({
   files,
@@ -87,6 +89,15 @@ export function ChatTools({
   const [error, setError] = useState(false);
   const search = useServerFn(searchOsmBuildings);
   const input = useRef<HTMLInputElement>(null);
+  const placeSpeech = useSpeechRecognition({
+    lang,
+    maxLength: 120,
+    onTranscript: (text) => {
+      setQuery(text);
+      setFound([]);
+      setSearched(false);
+    },
+  });
   const local = buildings.filter((b) =>
     `${b.name} ${b.locality} ${b.localityMr}`.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -154,7 +165,16 @@ export function ChatTools({
           </button>
         </PopoverContent>
       </Popover>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            placeSpeech.stop();
+            placeSpeech.clearError();
+          }
+          setOpen(nextOpen);
+        }}
+      >
         <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-2xl p-5">
           <DialogTitle>{t.aiFindPlace}</DialogTitle>
           <DialogDescription>{t.aiPlaceHint}</DialogDescription>
@@ -188,6 +208,14 @@ export function ChatTools({
               disabled={busy}
               className="min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-sm"
             />
+            <VoiceMicButton
+              listening={placeSpeech.listening}
+              supported={placeSpeech.supported}
+              disabled={busy}
+              t={t}
+              onClick={() => placeSpeech.toggle(query)}
+              className="size-9 rounded-xl"
+            />
             <Button
               type="submit"
               disabled={busy || query.trim().length < 2}
@@ -196,6 +224,14 @@ export function ChatTools({
               {busy ? t.loadingMap : <Search className="size-4" />}
             </Button>
           </form>
+          {(placeSpeech.listening || placeSpeech.error) && (
+            <p
+              role={placeSpeech.error ? "alert" : "status"}
+              className={placeSpeech.error ? "text-xs text-amber-300" : "text-xs text-primary"}
+            >
+              {placeSpeech.error ? speechErrorMessage(placeSpeech.error, t) : t.voiceListening}
+            </p>
+          )}
           {error && (
             <p role="alert" className="text-sm text-muted-foreground">
               {t.aiError}

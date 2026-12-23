@@ -342,3 +342,36 @@ export async function fetchBillCalculatorAnalysis(
 
   return (await res.json()) as BillCalculatorAiResult;
 }
+
+export interface AttachmentAnalysisResult {
+  reply: string;
+  kind: "bill" | "roof" | "other";
+  extractedBillInr: number | null;
+  extractedUnitsKwh: number | null;
+  extractedLoadKw: number | null;
+  model: string;
+}
+
+export async function analyzeChatAttachments(
+  params: {
+    question?: string | undefined;
+    lang: "en" | "mr";
+    attachments: Array<{ name: string; dataUrl: string; sourceType?: "image" | "pdf" }>;
+    context?: SolarAdvisorContext | undefined;
+  },
+  signal?: AbortSignal | undefined,
+): Promise<AttachmentAnalysisResult> {
+  const res = await fetch("/api/analyze-attachment", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+    ...(signal ? { signal } : {}),
+  });
+
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `HTTP_${res.status}`);
+  }
+
+  return (await res.json()) as AttachmentAnalysisResult;
+}

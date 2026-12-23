@@ -8,6 +8,7 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { PageShell } from "@/components/sunroof/PageShell";
 import { SolarAdvisor } from "@/components/sunroof/SolarAdvisor";
+import { BuildingThreeView } from "@/components/sunroof/BuildingThreeView";
 import { CountUp, Ring } from "@/components/sunroof/bits";
 import { MonthlyBars, SavingsArea } from "@/components/sunroof/charts";
 import {
@@ -268,6 +269,10 @@ function BuildingDetailPage() {
             },
           }}
         />
+      </div>
+
+      <div className="mb-6">
+        <BuildingThreeView building={building} result={res} panelFit={panelFit} />
       </div>
 
       <div className="mb-6 rounded-xl border border-border bg-card p-5">

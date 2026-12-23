@@ -16,6 +16,8 @@ const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
 const PHOTON_URL = "https://photon.komoot.io/api/";
 const USER_AGENT = "SunRoofThane/1.0 (https://sunroof-thane.local)";
 
+export const MIN_OSM_FOOTPRINT_M2 = 15;
+
 const THANE_LOCALITY_MR: Record<string, string> = {
   thane: "ठाणे",
   "thane west": "ठाणे (प.)",
@@ -197,7 +199,7 @@ function overpassElementToBuilding(el: OverpassElement): Building | null {
   if (polygon.length < 3) return null;
 
   const footprint = polygonAreaM2(polygon);
-  if (footprint < 45 || footprint > 60000) return null;
+  if (footprint < MIN_OSM_FOOTPRINT_M2 || footprint > 60000) return null;
 
   const [lat, lng] = polygonCentroid(polygon);
   const type = classifyOsmType(tags);
@@ -461,7 +463,7 @@ export const searchOsmBuildings = createServerFn({ method: "GET" })
       const ring = extractGeoJsonRing(item.geojson);
       if (ring && ring.length >= 3) {
         const footprint = polygonAreaM2(ring);
-        if (footprint >= 45 && footprint <= 60000) {
+        if (footprint >= MIN_OSM_FOOTPRINT_M2 && footprint <= 60000) {
           const tags: Record<string, string> = {
             name:
               item.name || item.address?.["building"] || item.address?.["shop"] || "Thane Building",
@@ -560,22 +562,21 @@ export const fetchOsmBuildingsInBounds = createServerFn({ method: "GET" })
     if (cached) return cached;
 
     const elements = await queryOverpass(
-      `[out:json][timeout:12];way["building"](${bbox});out geom 45;`,
+      `[out:json][timeout:12];way["building"](${bbox});out geom 140;`,
     );
 
     const parsed = elements
       .map(overpassElementToBuilding)
       .filter((b): b is Building => b !== null && isInsideThaneCity(b.lat, b.lng, b.address));
 
-    // Prioritize named buildings and larger roofs
+    // Sort by distance to viewport center so small houses aren't crowded out by giant roofs
     parsed.sort((a, z) => {
-      const aNamed = a.name.startsWith("Thane Roof #") ? 0 : 1;
-      const zNamed = z.name.startsWith("Thane Roof #") ? 0 : 1;
-      if (aNamed !== zNamed) return zNamed - aNamed;
-      return z.footprint - a.footprint;
+      const da = (a.lat - cLat) * (a.lat - cLat) + (a.lng - cLng) * (a.lng - cLng);
+      const dz = (z.lat - cLat) * (z.lat - cLat) + (z.lng - cLng) * (z.lng - cLng);
+      return da - dz;
     });
 
-    const sliced = parsed.slice(0, 40);
+    const sliced = parsed.slice(0, 120);
     if (sliced.length > 0) setCachedBounds(cacheKey, sliced);
     return sliced;
   });

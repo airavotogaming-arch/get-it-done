@@ -29,6 +29,8 @@ import {
 } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import { BrandLogo } from "./BrandLogo";
+import { useSpeechRecognition } from "@/lib/use-speech-recognition";
+import { VoiceMicButton, speechErrorMessage } from "./VoiceMicButton";
 
 export interface OnboardingResult {
   propertyType: BuildingType;
@@ -348,6 +350,13 @@ export function OnboardingFlow({
 
   // Location search state
   const [locQuery, setLocQuery] = useState("");
+  const locSpeech = useSpeechRecognition({
+    lang,
+    maxLength: 140,
+    onTranscript: (text) => {
+      setLocQuery(text);
+    },
+  });
   const [searchingLoc, setSearchingLoc] = useState(false);
   const [snappingLoc, setSnappingLoc] = useState(false);
   const [locNotice, setLocNotice] = useState<string | null>(null);
@@ -773,7 +782,26 @@ export function OnboardingFlow({
                   {(searchingLoc || snappingLoc) && (
                     <Loader2 className="size-4 shrink-0 animate-spin text-[#d4f56a]" />
                   )}
+                  <VoiceMicButton
+                    listening={locSpeech.listening}
+                    supported={locSpeech.supported}
+                    disabled={snappingLoc}
+                    t={t}
+                    onClick={() => locSpeech.toggle(locQuery)}
+                    sharp
+                  />
                 </div>
+                {(locSpeech.listening || locSpeech.error) && (
+                  <p
+                    role={locSpeech.error ? "alert" : "status"}
+                    className={cn(
+                      "px-0.5 text-[11px]",
+                      locSpeech.error ? "text-amber-300" : "text-[#d4f56a]",
+                    )}
+                  >
+                    {locSpeech.error ? speechErrorMessage(locSpeech.error, t) : t.voiceListening}
+                  </p>
+                )}
 
                 {/* GPS Location Row */}
                 <button

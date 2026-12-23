@@ -27,6 +27,8 @@ const USER_AGENT = "SunRoofThane/1.0 (https://sunroof-thane.local)";
 
 const PRIMARY_MODEL = "qwen/qwen3.8-27b";
 const FALLBACK_MODEL = "openai/gpt-oss-20b";
+const VISION_PRIMARY_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
+const VISION_FALLBACK_MODEL = "meta-llama/llama-4-maverick-17b-128e-instruct";
 
 const AdvisorContextSchema = z
   .object({
@@ -67,6 +69,26 @@ const AdvisorContextSchema = z
     estimatedSanctionedLoadKw: z.number().nonnegative().optional(),
   })
   .optional();
+
+const AnalyzeAttachmentSchema = z.object({
+  question: z.string().trim().max(600).optional(),
+  lang: z.enum(["en", "mr"]),
+  attachments: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(160),
+        dataUrl: z
+          .string()
+          .min(32)
+          .max(4_500_000)
+          .regex(/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/),
+        sourceType: z.enum(["image", "pdf"]).optional(),
+      }),
+    )
+    .min(1)
+    .max(3),
+  context: AdvisorContextSchema,
+});
 
 const AdvisorRequestSchema = z.object({
   question: z.string().trim().min(2).max(600),
@@ -3006,6 +3028,136 @@ async function handlePlaceSearch(request: Request): Promise<Response> {
   return jsonResponse({ status: "ready", source: "free", places: freePlaces });
 }
 
+function maskConsumerNumbers(text: string): string {
+  return text.replace(/\b\d{4}(\d{4})(\d{4})\b/g, "XXXX-XXXX-$2");
+}
+
+async function handleAnalyzeAttachment(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ error: "Forbidden origin" }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const parsed = AnalyzeAttachmentSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ error: "Invalid attachment payload" }, 400);
+  }
+
+  const apiKey = await resolveGroqApiKey();
+  if (!apiKey) {
+    return jsonResponse({ error: "AI_NOT_CONFIGURED" }, 503);
+  }
+
+  const { question, lang, attachments, context } = parsed.data;
+  const ctxLines = context
+    ? `Selected building: ${context.buildingName} (${context.locality}, ${context.buildingType}), footprint ${context.footprintM2} m2, current bill ₹${context.monthlyBillInr}/mo, system ${context.systemKw.toFixed(1)} kW (${context.panels} panels).`
+    : "No building selected yet.";
+
+  const systemPrompt = [
+    "You are SunRoof Thane's solar document and roof photo inspector for Thane, Maharashtra (MSEDCL).",
+    lang === "mr"
+      ? "Write the reply field strictly in simple, natural Marathi (Devanagari)."
+      : "Write the reply field in concise, plain English.",
+    "Inspect the attached electricity bill image(s) (possibly rendered from page 1 of a PDF) or rooftop photo(s).",
+    "Privacy rule: NEVER repeat a full 12-digit MSEDCL consumer number; mask it like XXXX-XXXX-1234 if referenced.",
+    "Return ONLY valid JSON matching this schema:",
+    '{"reply": "clear concise analysis with next steps", "kind": "bill"|"roof"|"other", "extractedBillInr": number|null, "extractedUnitsKwh": number|null, "extractedLoadKw": number|null}',
+    "If the image is an electricity bill: extract the total/current monthly payable bill amount in INR as extractedBillInr (null if unreadable), monthly units consumed in kWh as extractedUnitsKwh, and sanctioned load in kW as extractedLoadKw. Mention estimated solar system match and PM Surya Ghar application step if helpful (official URL: https://pmsuryaghar.gov.in/).",
+    "If the image is a rooftop photo: comment on shade sources (water tanks, parapets, neighboring towers, trees), usable flat area, panel placement hints, and suggest a site visit before final wiring.",
+    ctxLines,
+  ].join("\n");
+
+  const userContent: Array<
+    { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }
+  > = [
+    {
+      type: "text",
+      text:
+        question && question.length > 0
+          ? question
+          : lang === "mr"
+            ? "या अपलोड केलेल्या फाईलचे (MSEDCL बिल किंवा छताचा फोटो) विश्लेषण करा."
+            : "Analyze this uploaded file (MSEDCL electricity bill or rooftop photo) for solar suitability and key figures.",
+    },
+    ...attachments.map((att) => ({
+      type: "image_url" as const,
+      image_url: { url: att.dataUrl },
+    })),
+  ];
+
+  for (const model of [VISION_PRIMARY_MODEL, VISION_FALLBACK_MODEL]) {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 30000);
+    try {
+      const upstream = await fetch(GROQ_API_URL, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userContent },
+          ],
+          temperature: 0.2,
+          max_tokens: 650,
+          response_format: { type: "json_object" },
+        }),
+        signal: abort.signal,
+      });
+
+      if (!upstream.ok) continue;
+      const data = (await upstream.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawContent = data.choices?.[0]?.message?.content ?? "";
+      const extracted = extractJsonObject(rawContent) as Record<string, unknown> | null;
+      const replyRaw =
+        extracted && typeof extracted["reply"] === "string" && extracted["reply"].trim().length > 0
+          ? extracted["reply"].trim()
+          : rawContent.trim();
+
+      if (!replyRaw) continue;
+
+      const kindRaw = extracted?.["kind"];
+      const kind =
+        kindRaw === "bill" || kindRaw === "roof" || kindRaw === "other" ? kindRaw : "other";
+      const toPositiveOrNull = (val: unknown, min: number, max: number): number | null => {
+        const num = typeof val === "number" ? val : typeof val === "string" ? Number(val) : NaN;
+        if (!Number.isFinite(num) || num < min || num > max) return null;
+        return Math.round(num * 100) / 100;
+      };
+
+      const extractedBillInr = toPositiveOrNull(extracted?.["extractedBillInr"], 500, 5_000_000);
+      const extractedUnitsKwh = toPositiveOrNull(extracted?.["extractedUnitsKwh"], 1, 500_000);
+      const extractedLoadKw = toPositiveOrNull(extracted?.["extractedLoadKw"], 0.1, 2_000);
+
+      return jsonResponse({
+        reply: maskConsumerNumbers(replyRaw),
+        kind,
+        extractedBillInr: extractedBillInr !== null ? Math.round(extractedBillInr) : null,
+        extractedUnitsKwh: extractedUnitsKwh !== null ? Math.round(extractedUnitsKwh) : null,
+        extractedLoadKw,
+        model,
+      });
+    } catch {
+      // Try fallback vision model
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return jsonResponse({ error: "VISION_ANALYSIS_FAILED" }, 502);
+}
+
 export async function handleApiRequest(request: Request): Promise<Response | null> {
   const url = new URL(request.url);
   if (request.method !== "POST") return null;
@@ -3018,6 +3170,7 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   const isBillCalc = url.pathname === "/api/bill-calculator";
   const isPlacePhotos = url.pathname === "/api/place-photos";
   const isPlaceSearch = url.pathname === "/api/place-search";
+  const isAnalyzeAttachment = url.pathname === "/api/analyze-attachment";
   if (
     !isAdvisor &&
     !isResearch &&
@@ -3026,7 +3179,8 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
     !isSources &&
     !isBillCalc &&
     !isPlacePhotos &&
-    !isPlaceSearch
+    !isPlaceSearch &&
+    !isAnalyzeAttachment
   ) {
     return null;
   }
@@ -3042,5 +3196,6 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   if (isBillCalc) return handleBillCalculator(request);
   if (isPlacePhotos) return handlePlacePhotos(request);
   if (isPlaceSearch) return handlePlaceSearch(request);
+  if (isAnalyzeAttachment) return handleAnalyzeAttachment(request);
   return handlePeakSunRecord(request);
 }
