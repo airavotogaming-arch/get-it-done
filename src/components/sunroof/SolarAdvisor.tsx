@@ -32,6 +32,7 @@ import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
 import { AiThinkingWave } from "./LoadingHud";
 import { AiBotIcon } from "./AiBotIcon";
+import { AiBotSpotlight } from "./AiBotSpotlight";
 import { ChatTools, AttachmentPreviews } from "./ChatTools";
 import { ChatEstimateCards } from "./ChatEstimateCards";
 import {
@@ -94,6 +95,7 @@ export function SolarAdvisor({
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [auditing, setAuditing] = useState(false);
+  const [botSpotlightOpen, setBotSpotlightOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -388,22 +390,20 @@ export function SolarAdvisor({
         )}
       >
         <div className="flex min-w-0 items-center gap-2.5">
-          {!isFull && (
+          <button
+            type="button"
+            onClick={() => setBotSpotlightOpen(true)}
+            title={t.botOpenTitle}
+            aria-label={t.botOpenTitle}
+            className="shrink-0 cursor-pointer rounded-full outline-none transition-transform hover:scale-110 active:scale-95 focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+          >
             <AiBotIcon
               state={
                 chatSpeech.listening ? "listening" : streaming || auditing ? "thinking" : "idle"
               }
-              className="size-9"
+              className={isFull ? "size-11" : "size-9"}
             />
-          )}
-          {isFull && (
-            <AiBotIcon
-              state={
-                chatSpeech.listening ? "listening" : streaming || auditing ? "thinking" : "idle"
-              }
-              className="size-11"
-            />
-          )}
+          </button>
           <div className="min-w-0">
             <h3
               className={cn(
@@ -975,6 +975,13 @@ export function SolarAdvisor({
           )}
         </div>
       )}
+      <AiBotSpotlight
+        open={botSpotlightOpen}
+        onClose={() => setBotSpotlightOpen(false)}
+        onAsk={(prompt) => void sendQuestion(prompt)}
+        buildingName={building?.name}
+        t={t}
+      />
     </section>
   );
 }

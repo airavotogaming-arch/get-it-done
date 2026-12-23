@@ -623,6 +623,24 @@ const en = {
   threeHideControls: "Hide controls",
   threeShowControls: "Show controls",
   threeWebglFallback: "3D preview is unavailable on this browser. Switch to 2D layout below.",
+  botName: "Sunny",
+  botRoleBadge: "Your Thane Solar Buddy",
+  botOpenTitle: "Say hi to Sunny!",
+  botGreetingNamed:
+    "Hi! I'm Sunny, your solar buddy! Looking at {name} right now—what can I help you calculate today?",
+  botGreetingGeneral: "Hi! I'm Sunny, your Thane solar buddy! What can I help you check today?",
+  botBoopLines: [
+    "Boop! Want to slash your MSEDCL bill with sunshine?",
+    "Hehe, that tickles! Tap a pill below or ask me anything!",
+    "Fun fact: Thane gets ~1,825 bright sun hours every year!",
+    "Need help applying on pmsuryaghar.gov.in? I got you!",
+  ],
+  botActionSavings: "Check my savings",
+  botActionSubsidy: "PM Surya Ghar ₹",
+  botActionRoof: "Fit roof panels",
+  botActionApply: "How to apply",
+  botTapHint: "Click me to say hi again · Esc or tap outside to close",
+  botClose: "Close",
   months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
 };
 
@@ -1231,6 +1249,23 @@ const mr: typeof en = {
   threeHideControls: "नियंत्रणे लपवा",
   threeShowControls: "नियंत्रणे दाखवा",
   threeWebglFallback: "या ब्राउझरवर 3D दृश्य उपलब्ध नाही. खालील 2D मांडणी वापरा.",
+  botName: "सनी",
+  botRoleBadge: "तुमचा ठाणे सौर मित्र",
+  botOpenTitle: "सनीला हाय म्हणा!",
+  botGreetingNamed: "हाय! मी सनी, तुमचा सौर मित्र! सध्या {name} पाहत आहोत—आज मी तुम्हाला कशी मदत करू?",
+  botGreetingGeneral: "हाय! मी सनी, तुमचा ठाणे सौर मित्र! आज मी तुम्हाला कशी मदत करू?",
+  botBoopLines: [
+    "बूप! उन्हाने तुमचे MSEDCL बिल कमी करायचे का?",
+    "हॅहॅ, गुदगुल्या झाल्या! खालील पर्याय निवडा किंवा काहीही विचारा!",
+    "ठाण्यात दरवर्षी सुमारे १,८२५ चमकदार सूर्यप्रकाशाचे तास मिळतात!",
+    "pmsuryaghar.gov.in वर अर्ज करायला मदत हवी आहे का?",
+  ],
+  botActionSavings: "माझी बचत तपासा",
+  botActionSubsidy: "PM सूर्य घर ₹",
+  botActionRoof: "छतावर पॅनेल बसवा",
+  botActionApply: "अर्ज कसा करावा",
+  botTapHint: "पुन्हा हाय करण्यासाठी माझ्यावर क्लिक करा · बंद करण्यासाठी बाहेर क्लिक करा",
+  botClose: "बंद करा",
   months: ["जाने", "फेब्रु", "मार्च", "एप्रि", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"],
 };
 

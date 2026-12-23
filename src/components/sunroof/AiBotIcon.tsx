@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
-export type AiBotState = "idle" | "thinking" | "listening";
+export type AiBotState = "idle" | "thinking" | "listening" | "excited";
 
 interface AiBotIconProps {
   state?: AiBotState;
@@ -96,6 +96,7 @@ export function AiBotIcon({ state = "idle", className }: AiBotIconProps) {
 
   const isThinking = state === "thinking";
   const isListening = state === "listening";
+  const isExcited = state === "excited";
 
   return (
     <span
@@ -105,6 +106,7 @@ export function AiBotIcon({ state = "idle", className }: AiBotIconProps) {
         "sr-bot-root group relative inline-flex shrink-0 select-none items-center justify-center",
         isThinking && "sr-bot-thinking",
         isListening && "sr-bot-listening",
+        isExcited && "sr-bot-excited",
         className,
       )}
     >
@@ -202,30 +204,50 @@ export function AiBotIcon({ state = "idle", className }: AiBotIconProps) {
               transition: "transform 110ms cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           >
-            {[
-              { cx: 48, delay: "0ms" },
-              { cx: 60, delay: "140ms" },
-              { cx: 72, delay: "280ms" },
-            ].map((dot, idx) => (
-              <ellipse
-                key={idx}
-                cx={dot.cx}
-                cy="46.5"
-                rx={blink ? 4.3 : 3.7}
-                ry={blink ? 0.9 : 3.7}
-                fill="#b8f229"
-                className={cn(
-                  "sr-bot-dot",
-                  isThinking && "sr-bot-dot-wave",
-                  isListening && "sr-bot-dot-listen",
-                )}
-                style={{
-                  animationDelay: dot.delay,
-                  transformOrigin: `${dot.cx}px 46.5px`,
-                  transition: "ry 90ms ease, rx 90ms ease",
-                }}
-              />
-            ))}
+            {isExcited ? (
+              <g>
+                <path
+                  d="M42.5 46.5C44.8 41.2 50.2 41.2 52.5 46.5"
+                  stroke="#d4f56a"
+                  strokeWidth="4.2"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <circle cx="60" cy="48.5" r="3.4" fill="#d4f56a" />
+                <path
+                  d="M67.5 46.5C69.8 41.2 75.2 41.2 77.5 46.5"
+                  stroke="#d4f56a"
+                  strokeWidth="4.2"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </g>
+            ) : (
+              [
+                { cx: 48, delay: "0ms" },
+                { cx: 60, delay: "140ms" },
+                { cx: 72, delay: "280ms" },
+              ].map((dot, idx) => (
+                <ellipse
+                  key={idx}
+                  cx={dot.cx}
+                  cy="46.5"
+                  rx={blink ? 4.3 : 3.7}
+                  ry={blink ? 0.9 : 3.7}
+                  fill="#b8f229"
+                  className={cn(
+                    "sr-bot-dot",
+                    isThinking && "sr-bot-dot-wave",
+                    isListening && "sr-bot-dot-listen",
+                  )}
+                  style={{
+                    animationDelay: dot.delay,
+                    transformOrigin: `${dot.cx}px 46.5px`,
+                    transition: "ry 90ms ease, rx 90ms ease",
+                  }}
+                />
+              ))
+            )}
           </g>
         </g>
       </svg>
