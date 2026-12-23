@@ -21,6 +21,9 @@ import {
   defaultInputs,
   estimateBillScenario,
   isInsideThaneCity,
+  MAX_MONTHLY_BILL_INR,
+  MIN_SIZABLE_BILL_INR,
+  sanitizeMonthlyBill,
   type Building,
   type BuildingType,
 } from "@/lib/solar";
@@ -526,7 +529,10 @@ export function OnboardingFlow({
   };
 
   const activeBuilding = chosenBuilding ?? suggestedRoofs[0] ?? buildings[0] ?? null;
-  const parsedBill = Math.max(500, Math.min(25_000_000, Number(billText) || 0));
+  const rawNumericBill = Number(billText);
+  const parsedBill = sanitizeMonthlyBill(billText);
+  const billBelowMin = parsedBill < MIN_SIZABLE_BILL_INR;
+  const billWasCapped = Number.isFinite(rawNumericBill) && rawNumericBill > MAX_MONTHLY_BILL_INR;
 
   const billPresets = useMemo(
     () => billPresetsForType(propertyType, activeBuilding?.bill),
@@ -545,6 +551,7 @@ export function OnboardingFlow({
   }, [activeBuilding, parsedBill, cfg, propertyType]);
 
   const finishOnboarding = () => {
+    if (billBelowMin) return;
     if (!activeBuilding) {
       onSkip();
       return;
@@ -966,9 +973,10 @@ export function OnboardingFlow({
                     <span className="text-xl font-bold text-[#d4f56a]">₹</span>
                     <input
                       type="number"
-                      min={500}
-                      max={25000000}
+                      min={0}
+                      max={MAX_MONTHLY_BILL_INR}
                       step={500}
+                      placeholder="5000"
                       value={billText}
                       onChange={(e) => {
                         setBillText(e.target.value);
@@ -987,6 +995,16 @@ export function OnboardingFlow({
                     </span>
                   </div>
                 </label>
+
+                {billBelowMin ? (
+                  <p className="border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                    {t.billMinHint.replace("{min}", String(MIN_SIZABLE_BILL_INR))}
+                  </p>
+                ) : billWasCapped ? (
+                  <p className="border border-white/15 bg-[#0b0d0c] px-3 py-2 text-xs text-neutral-300">
+                    {t.billCappedNote}
+                  </p>
+                ) : null}
 
                 {/* Quick Bill Amount Buttons */}
                 <div className="grid grid-cols-4 gap-2">
@@ -1025,10 +1043,19 @@ export function OnboardingFlow({
                     <div className="grid grid-cols-2 divide-x divide-y divide-white/10 tiny:sm:grid-cols-4!">
                       <div className="p-3 short:p-2!">
                         <span className="block text-[11px] text-neutral-400">
-                          {t.monthlyBillDrop}
+                          {t.estMonthlySavings}
                         </span>
                         <span className="mt-1 block text-base font-bold text-[#d4f56a] tabular-nums">
-                          −{fmtInrCompact(previewScenario.monthlySavings, lang)}
+                          {fmtInrCompact(previewScenario.monthlySavings, lang)}
+                          {t.onboardingPerMonth}
+                        </span>
+                      </div>
+                      <div className="p-3 short:p-2!">
+                        <span className="block text-[11px] text-neutral-400">
+                          {t.estRemainingBill}
+                        </span>
+                        <span className="mt-1 block text-base font-bold text-white tabular-nums">
+                          {fmtInrCompact(previewScenario.newMonthlyBill, lang)}
                           {t.onboardingPerMonth}
                         </span>
                       </div>
@@ -1036,7 +1063,7 @@ export function OnboardingFlow({
                         <span className="block text-[11px] text-neutral-400">
                           {t.recommendedSolarLabel}
                         </span>
-                        <span className="mt-1 block text-base font-bold text-white tabular-nums">
+                        <span className="mt-1 block text-sm font-bold text-white tabular-nums">
                           {previewScenario.systemKw} kW{" "}
                           <span className="text-xs font-medium text-neutral-400">
                             ({previewScenario.recommendedPanels} {t.panels})
@@ -1047,16 +1074,11 @@ export function OnboardingFlow({
                         <span className="block text-[11px] text-neutral-400">{t.estNetCost}</span>
                         <span className="mt-1 block text-sm font-bold text-white tabular-nums">
                           {fmtInrCompact(previewScenario.netCost, lang)}
-                        </span>
-                      </div>
-                      <div className="p-3 short:p-2!">
-                        <span className="block text-[11px] text-neutral-400">
-                          {t.freePowerAfter}
-                        </span>
-                        <span className="mt-1 block text-sm font-bold text-white tabular-nums">
-                          {previewScenario.paybackYears > 0
-                            ? `${fmt(previewScenario.paybackYears, 1)} ${t.years}`
-                            : "—"}
+                          {previewScenario.paybackYears > 0 && (
+                            <span className="ml-1 text-[11px] font-normal text-neutral-400">
+                              · {fmt(previewScenario.paybackYears, 1)} {t.years}
+                            </span>
+                          )}
                         </span>
                       </div>
                     </div>
@@ -1068,15 +1090,16 @@ export function OnboardingFlow({
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="flex h-12 shrink-0 tiny:h-10! shrink-0 items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
+                  className="flex h-12 shrink-0 tiny:h-10! items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
                 >
                   <ArrowLeft className="size-4" />
                   <span>{t.onboardingBack}</span>
                 </button>
                 <button
                   type="button"
+                  disabled={billBelowMin}
                   onClick={finishOnboarding}
-                  className="flex h-12 shrink-0 tiny:h-10! flex-1 items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b]"
+                  className="flex h-12 shrink-0 tiny:h-10! flex-1 items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b] disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <span>{t.onboardingLaunch}</span>
                   <ArrowRight className="size-4" />

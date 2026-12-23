@@ -29,11 +29,14 @@ import { cn } from "@/lib/utils";
 import { fetchBillCalculatorAnalysis, type BillCalculatorAiResult } from "@/lib/ai";
 import { fmt, fmtInrCompact, type Lang } from "@/lib/i18n";
 import {
+  MAX_MONTHLY_BILL_INR,
+  MIN_SIZABLE_BILL_INR,
   footprintPolygon,
   fitPanelsOnRoof,
   buildingConfidence,
   estimateBillScenario,
   panelLayoutFor,
+  sanitizeMonthlyBill,
   type Building,
   type DsmElevationGrid,
   type Inputs,
@@ -61,6 +64,12 @@ type Props = {
   placesEmptyLabel?: string | undefined;
   openGoogleMapsLabel?: string | undefined;
   byAuthorLabel?: string | undefined;
+  footprintLabel?: string | undefined;
+  usableRoofLabel?: string | undefined;
+  capacityPanelsLabel?: string | undefined;
+  annualOutputLabel?: string | undefined;
+  confidenceSuffixLabel?: string | undefined;
+  confidenceLabels?: { High: string; Medium: string; Low: string } | undefined;
   buttonClassName?: string | undefined;
 };
 
@@ -544,11 +553,18 @@ export function BuildingPhotoDialog({
   placesEmptyLabel = "No Place photos were found on Google Maps for this building.",
   openGoogleMapsLabel = "Open Photos on Google Maps",
   byAuthorLabel = "Photo by",
+  footprintLabel = "Footprint",
+  usableRoofLabel = "Usable roof",
+  capacityPanelsLabel = "Capacity / Panels",
+  annualOutputLabel = "Annual output",
+  confidenceSuffixLabel = "confidence",
+  confidenceLabels,
   buttonClassName,
 }: Props) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const didAutoFallbackRef = useRef(false);
+  const confidenceText = confidenceLabels?.[result.confidence] ?? result.confidence;
   return (
     <>
       <Button
@@ -596,7 +612,7 @@ export function BuildingPhotoDialog({
               {satelliteLabel}
             </Button>
             <span className="ml-auto text-xs text-muted-foreground">
-              {result.confidence} confidence
+              {confidenceText} {confidenceSuffixLabel}
             </span>
           </div>
           {index === 0 ? (
@@ -631,25 +647,25 @@ export function BuildingPhotoDialog({
           )}
           <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-card/60 p-3 text-xs sm:grid-cols-4">
             <div>
-              <span className="block text-muted-foreground">Footprint</span>
+              <span className="block text-muted-foreground">{footprintLabel}</span>
               <b className="tabular-nums">
                 {Math.round(result.totalRoofArea).toLocaleString("en-IN")} m²
               </b>
             </div>
             <div>
-              <span className="block text-muted-foreground">Usable roof</span>
+              <span className="block text-muted-foreground">{usableRoofLabel}</span>
               <b className="tabular-nums">
                 {Math.round(result.usableArea).toLocaleString("en-IN")} m²
               </b>
             </div>
             <div>
-              <span className="block text-muted-foreground">Capacity / Panels</span>
+              <span className="block text-muted-foreground">{capacityPanelsLabel}</span>
               <b className="tabular-nums">
                 {result.systemKw.toFixed(1)} kW ({result.panels})
               </b>
             </div>
             <div>
-              <span className="block text-muted-foreground">Annual output</span>
+              <span className="block text-muted-foreground">{annualOutputLabel}</span>
               <b className="tabular-nums text-primary">
                 {Math.round(result.yearlyKwh).toLocaleString("en-IN")} kWh
               </b>
@@ -691,10 +707,12 @@ export function BuildingDetailsCard({
     shading: string;
     dataQuality: string;
     osm: string;
+    confidenceLevels?: { High: string; Medium: string; Low: string } | undefined;
   };
   className?: string | undefined;
 }) {
   const confidence = buildingConfidence(building);
+  const confidenceLabel = labels.confidenceLevels?.[confidence] ?? confidence;
   return (
     <div className={cn("rounded-xl border border-border bg-card p-4 text-sm", className)}>
       <h3 className="mb-3 text-sm font-semibold">{labels.details}</h3>
@@ -746,7 +764,7 @@ export function BuildingDetailsCard({
                   : "text-destructive",
             )}
           >
-            {confidence}
+            {confidenceLabel}
           </b>
         </div>
       </div>
@@ -757,10 +775,12 @@ export function BuildingDetailsCard({
 export function PanelLayoutPreview({
   count,
   label,
+  panelsUnit = "panels",
   className,
 }: {
   count: number;
   label: string;
+  panelsUnit?: string | undefined;
   className?: string | undefined;
 }) {
   const layout = panelLayoutFor(count);
@@ -769,7 +789,7 @@ export function PanelLayoutPreview({
       <div className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold">
         <span>{label}</span>
         <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
-          {count} panels · {layout.rows} × {layout.columns}
+          {count} {panelsUnit} · {layout.rows} × {layout.columns}
         </span>
       </div>
       <div
@@ -810,6 +830,11 @@ export interface AiBillCalculatorLabels {
   yearsUnit: string;
   panelsUnit: string;
   aiErrorLabel: string;
+  perMonthSuffix?: string | undefined;
+  perYearSuffix?: string | undefined;
+  billMinHint?: string | undefined;
+  billCappedNote?: string | undefined;
+  retryLabel?: string | undefined;
 }
 
 export function AiBillCalculator({
@@ -847,7 +872,11 @@ export function AiBillCalculator({
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const parsedBill = Math.max(500, Math.min(25_000_000, Number(billInput) || 0));
+  const rawBillNum = billInput.trim() === "" ? NaN : Number(billInput);
+  const parsedBill = sanitizeMonthlyBill(billInput);
+  const isBillBelowMin = parsedBill < MIN_SIZABLE_BILL_INR;
+  const isBillCapped = Number.isFinite(rawBillNum) && rawBillNum > MAX_MONTHLY_BILL_INR;
+
   const scenario = useMemo(
     () => estimateBillScenario(building, parsedBill, inputs, cfg, calibration),
     [building, parsedBill, inputs, cfg, calibration],
@@ -859,11 +888,12 @@ export function AiBillCalculator({
         ? [25000, 75000, 200000]
         : building.type === "society"
           ? [12000, 25000, 50000]
-          : [3000, 6000, 12000];
+          : [2500, 5000, 9000];
     return Array.from(new Set([Math.round(building.bill), ...base])).slice(0, 4);
   }, [building.bill, building.type]);
 
   const askAi = async () => {
+    if (isBillBelowMin) return;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -910,6 +940,9 @@ export function AiBillCalculator({
     }
   };
 
+  const perMonth = labels.perMonthSuffix ?? "/mo";
+  const perYear = labels.perYearSuffix ?? "/yr";
+
   return (
     <div className={cn("rounded-xl border border-border bg-card p-3.5", className)}>
       <div className="mb-1 flex items-center justify-between gap-2">
@@ -917,19 +950,21 @@ export function AiBillCalculator({
           <Calculator className="size-4 text-primary" />
           <span>{labels.title}</span>
         </div>
-        {onApplyBill && Math.round(inputs.bill) !== scenario.currentMonthlyBill && (
-          <button
-            type="button"
-            onClick={() => {
-              onApplyBill(scenario.currentMonthlyBill);
-              setApplied(true);
-            }}
-            className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/25"
-          >
-            {applied ? <Check className="size-3" /> : null}
-            {applied ? labels.appliedLabel : labels.applyLabel}
-          </button>
-        )}
+        {onApplyBill &&
+          !isBillBelowMin &&
+          Math.round(inputs.bill) !== scenario.currentMonthlyBill && (
+            <button
+              type="button"
+              onClick={() => {
+                onApplyBill(scenario.currentMonthlyBill);
+                setApplied(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/15 px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/25"
+            >
+              {applied ? <Check className="size-3" /> : null}
+              {applied ? labels.appliedLabel : labels.applyLabel}
+            </button>
+          )}
       </div>
       <p className="mb-3 text-[11px] leading-snug text-muted-foreground">{labels.subtitle}</p>
 
@@ -944,9 +979,9 @@ export function AiBillCalculator({
               </span>
               <Input
                 type="number"
-                min={500}
-                max={25000000}
-                step={500}
+                min={0}
+                max={MAX_MONTHLY_BILL_INR}
+                step="any"
                 value={billInput}
                 onChange={(e) => {
                   setBillInput(e.target.value);
@@ -966,7 +1001,7 @@ export function AiBillCalculator({
             type="button"
             size="sm"
             variant="hero"
-            disabled={aiLoading}
+            disabled={aiLoading || isBillBelowMin}
             onClick={() => void askAi()}
             className="h-9 shrink-0 px-3 text-xs"
           >
@@ -978,6 +1013,17 @@ export function AiBillCalculator({
             <span>{labels.askAiBtn}</span>
           </Button>
         </div>
+
+        {isBillBelowMin && labels.billMinHint && (
+          <p className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+            {labels.billMinHint.replace("{min}", String(MIN_SIZABLE_BILL_INR))}
+          </p>
+        )}
+        {isBillCapped && labels.billCappedNote && (
+          <p className="rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+            {labels.billCappedNote}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
           <div className="flex flex-wrap gap-1">
@@ -996,7 +1042,7 @@ export function AiBillCalculator({
                     : "border-border bg-background/50 text-muted-foreground hover:text-foreground",
                 )}
               >
-                ₹{amt >= 1000 ? `${+(amt / 1000).toFixed(1)}k` : amt}
+                {fmtInrCompact(amt, lang)}
               </button>
             ))}
           </div>
@@ -1018,12 +1064,13 @@ export function AiBillCalculator({
             </span>
             <ArrowRight className="size-3 text-primary" />
             <span className="text-base text-primary">
-              {fmtInrCompact(scenario.newMonthlyBill, lang)}/mo
+              {fmtInrCompact(scenario.newMonthlyBill, lang)}
+              {perMonth}
             </span>
           </div>
         </div>
         <span className="rounded-full bg-primary px-2.5 py-1 text-[11px] font-extrabold text-primary-foreground tabular-nums">
-          −{scenario.billCoverPct}%
+          {scenario.billCoverPct}%
         </span>
       </div>
 
@@ -1038,8 +1085,9 @@ export function AiBillCalculator({
         <div className="rounded-lg border border-border/70 bg-background/45 p-2.5">
           <span className="block text-[10px] text-muted-foreground">{labels.monthlySavings}</span>
           <b className="tabular-nums text-primary">
-            {fmtInrCompact(scenario.monthlySavings, lang)}/mo ·{" "}
-            {fmtInrCompact(scenario.annualSavings, lang)}/yr
+            {fmtInrCompact(scenario.monthlySavings, lang)}
+            {perMonth} · {fmtInrCompact(scenario.annualSavings, lang)}
+            {perYear}
           </b>
         </div>
         <div className="rounded-lg border border-border/70 bg-background/45 p-2.5">
@@ -1048,7 +1096,7 @@ export function AiBillCalculator({
             {fmtInrCompact(scenario.netCost, lang)}
             {scenario.subsidy > 0 ? (
               <span className="ml-1 text-[10px] font-semibold text-primary">
-                (−{fmtInrCompact(scenario.subsidy, lang)})
+                ({fmtInrCompact(scenario.subsidy, lang)})
               </span>
             ) : null}
           </b>
@@ -1056,7 +1104,7 @@ export function AiBillCalculator({
         <div className="rounded-lg border border-border/70 bg-background/45 p-2.5">
           <span className="block text-[10px] text-muted-foreground">{labels.paybackAnd25Yr}</span>
           <b className="tabular-nums text-foreground">
-            {scenario.paybackYears} {labels.yearsUnit} ·{" "}
+            {scenario.paybackYears > 0 ? `${scenario.paybackYears} ${labels.yearsUnit}` : "—"} ·{" "}
             {fmtInrCompact(scenario.net25YearSavings, lang)}
           </b>
         </div>
@@ -1080,9 +1128,16 @@ export function AiBillCalculator({
       )}
 
       {aiError && !aiLoading && (
-        <p className="mt-2.5 rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
-          {aiError}
-        </p>
+        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/10 px-2.5 py-1.5 text-[11px] text-warning">
+          <span>{aiError}</span>
+          <button
+            type="button"
+            onClick={() => void askAi()}
+            className="shrink-0 rounded bg-warning/20 px-2 py-0.5 font-semibold text-foreground hover:bg-warning/30"
+          >
+            {labels.retryLabel ?? "Retry"}
+          </button>
+        </div>
       )}
 
       {aiResult && !aiLoading && (
@@ -1110,6 +1165,7 @@ export function InstallerQuoteForm({
   messageLabel,
   submitLabel,
   successLabel,
+  errorLabel = "Please check your details and try again.",
   className,
 }: {
   building: Building;
@@ -1120,6 +1176,7 @@ export function InstallerQuoteForm({
   messageLabel: string;
   submitLabel: string;
   successLabel: string;
+  errorLabel?: string | undefined;
   className?: string | undefined;
 }) {
   const [form, setForm] = useState({ name: "", phone: "", email: "", message: "" });
@@ -1139,7 +1196,7 @@ export function InstallerQuoteForm({
           setStatus(successLabel);
           setForm({ name: "", phone: "", email: "", message: "" });
         } catch {
-          setStatus("Please check your details and try again.");
+          setStatus(errorLabel);
         }
       }}
     >

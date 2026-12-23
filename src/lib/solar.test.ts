@@ -3,6 +3,7 @@ import {
   BUILDINGS,
   DEFAULT_CONFIG,
   MAPDWELL_COLORS,
+  MAX_MONTHLY_BILL_INR,
   assessSolarTier,
   billPresetsForType,
   buildingsToGeoJson,
@@ -16,6 +17,7 @@ import {
   isInsideThaneCity,
   panelLayoutFor,
   polygonAreaM2,
+  sanitizeMonthlyBill,
   subsidyFor,
   buildingConfidence,
   triangulatePolygonXY,
@@ -348,5 +350,45 @@ describe("panel placement", () => {
     expect(pinned.id).toMatch(/^pin-/);
     expect(pinned.footprint).toBeGreaterThan(0);
     expect(pinned.isLiveOsm).toBe(true);
+  });
+
+  it("keeps calc and estimateBillScenario identical across ₹2,500, ₹5,000, ₹7,900, ₹9,000 and handles bill safeguards", () => {
+    const b = building("residential", 450);
+    const baseInp = defaultInputs(b, DEFAULT_CONFIG);
+    const testBills = [2500, 5000, 7900, 9000];
+    let prevSavings = 0;
+
+    for (const bill of testBills) {
+      const scenario = estimateBillScenario(b, bill, baseInp, DEFAULT_CONFIG);
+      const direct = calc(b, { ...baseInp, bill, panels: null }, DEFAULT_CONFIG);
+
+      expect(scenario.monthlySavings).toBe(direct.monthlySavings);
+      expect(scenario.newMonthlyBill).toBe(direct.remainingMonthlyBill);
+      expect(scenario.recommendedPanels).toBe(direct.recommendedPanels);
+      expect(scenario.subsidy).toBe(Math.round(direct.subsidy));
+      expect(scenario.monthlySavings).toBeGreaterThanOrEqual(0);
+      expect(scenario.newMonthlyBill).toBeGreaterThanOrEqual(0);
+      expect(scenario.monthlySavings).toBeLessThanOrEqual(bill);
+      expect(scenario.monthlySavings + scenario.newMonthlyBill).toBe(bill);
+      expect(scenario.monthlySavings).toBeGreaterThanOrEqual(prevSavings);
+      prevSavings = scenario.monthlySavings;
+    }
+
+    expect(sanitizeMonthlyBill("")).toBe(0);
+    expect(sanitizeMonthlyBill(0)).toBe(0);
+    expect(sanitizeMonthlyBill(-500)).toBe(0);
+    expect(sanitizeMonthlyBill(Number.NaN)).toBe(0);
+    expect(sanitizeMonthlyBill(7900.75)).toBe(7901);
+    expect(sanitizeMonthlyBill(999_999_999)).toBe(MAX_MONTHLY_BILL_INR);
+
+    const zeroScenario = estimateBillScenario(b, 0, baseInp, DEFAULT_CONFIG);
+    expect(zeroScenario.recommendedPanels).toBe(0);
+    expect(zeroScenario.monthlySavings).toBe(0);
+    expect(zeroScenario.newMonthlyBill).toBe(0);
+    expect(zeroScenario.paybackYears).toBe(0);
+
+    const decimalScenario = estimateBillScenario(b, 7900.4, baseInp, DEFAULT_CONFIG);
+    expect(decimalScenario.currentMonthlyBill).toBe(7900);
+    expect(decimalScenario.monthlySavings + decimalScenario.newMonthlyBill).toBe(7900);
   });
 });

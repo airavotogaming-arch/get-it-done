@@ -234,6 +234,16 @@ function BuildingDetailPage() {
             placesEmptyLabel={t.photoPlacesEmpty}
             openGoogleMapsLabel={t.photoOpenGoogleMaps}
             byAuthorLabel={t.photoByAuthor}
+            footprintLabel={t.photoFootprintLabel}
+            usableRoofLabel={t.photoUsableRoofLabel}
+            capacityPanelsLabel={t.photoCapacityPanelsLabel}
+            annualOutputLabel={t.photoAnnualOutputLabel}
+            confidenceSuffixLabel={t.confidenceSuffix}
+            confidenceLabels={{
+              High: t.confidenceHigh,
+              Medium: t.confidenceMedium,
+              Low: t.confidenceLow,
+            }}
           />
           <span className="rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
             {t.sourceNote}
@@ -251,6 +261,11 @@ function BuildingDetailPage() {
             shading: t.shading,
             dataQuality: t.dataQuality,
             osm: "OSM ID",
+            confidenceLevels: {
+              High: t.confidenceHigh,
+              Medium: t.confidenceMedium,
+              Low: t.confidenceLow,
+            },
           }}
         />
       </div>
@@ -319,7 +334,7 @@ function BuildingDetailPage() {
         ) : null}
       </div>
       <div className="mb-6 grid gap-4 lg:grid-cols-2">
-        <PanelLayoutPreview count={res.panels} label={t.panelLayout} />
+        <PanelLayoutPreview count={res.panels} label={t.panelLayout} panelsUnit={t.panels} />
         <AiBillCalculator
           building={building}
           inputs={inp}
@@ -331,8 +346,8 @@ function BuildingDetailPage() {
             title: t.billCalcTitle,
             subtitle: t.billCalcSubtitle,
             currentBillLabel: t.currentBillLabel,
-            billAfterSolar: t.billAfterSolar,
-            monthlySavings: t.monthlySavings,
+            billAfterSolar: t.estRemainingBill,
+            monthlySavings: t.estMonthlySavings,
             annualSavings: t.annualSavingsCalc,
             recommendedSolar: t.recommendedSolarLabel,
             netAfterSubsidy: t.netAfterSubsidy,
@@ -347,6 +362,11 @@ function BuildingDetailPage() {
             yearsUnit: t.years,
             panelsUnit: t.panels,
             aiErrorLabel: t.aiError,
+            perMonthSuffix: t.perMonthSuffix,
+            perYearSuffix: t.perYearSuffix,
+            billMinHint: t.billMinHint,
+            billCappedNote: t.billCappedNote,
+            retryLabel: t.retry,
           }}
         />
       </div>
@@ -572,7 +592,7 @@ function BuildingDetailPage() {
           <MetricCard
             label={t.peakVsMonsoon}
             value={`${fmt(res.peakMonthKwh)} / ${fmt(res.monsoonLowKwh)}`}
-            detail="kWh/mo (peak vs monsoon)"
+            detail={t.peakVsMonsoonDetail}
           />
         </div>
       </section>
@@ -647,6 +667,7 @@ function BuildingDetailPage() {
           messageLabel={t.message}
           submitLabel={t.submit}
           successLabel={t.quoteSuccess}
+          errorLabel={t.leadInvalidError}
         />
       </div>
     </PageShell>

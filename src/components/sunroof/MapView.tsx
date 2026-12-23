@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Loader2, RotateCcw } from "lucide-react";
 import {
   APILoadingStatus,
   ColorScheme,
@@ -12,6 +13,7 @@ import {
   triangulatePolygonXY,
   type Building,
 } from "@/lib/solar";
+import { BrandLogo } from "./BrandLogo";
 
 export const THANE_CENTER: google.maps.LatLngLiteral = { lat: 19.2024, lng: 72.9642 };
 
@@ -27,6 +29,7 @@ export interface MapController {
   zoomIn: () => void;
   zoomOut: () => void;
   getBounds: () => MapBounds | null;
+  resize: () => void;
 }
 
 interface Props {
@@ -45,11 +48,15 @@ interface Props {
   missingKeyLabel: string;
   loadErrorLabel: string;
   refererErrorLabel: string;
+  loadingMapLabel: string;
+  loadingSlowLabel: string;
+  retryLabel: string;
   hasApiKey: boolean;
   onSelect: (id: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
   onReady: (controller: MapController) => void;
   panelPolygons?: [number, number][][] | undefined;
+  colorScheme?: "dark" | "light" | undefined;
 }
 
 interface CallbackProps {
@@ -57,6 +64,7 @@ interface CallbackProps {
   heading: number;
   onMapClick: ((lat: number, lng: number) => void) | undefined;
   onReady: (controller: MapController) => void;
+  onTilesLoaded: () => void;
 }
 
 type Rgba = [number, number, number, number];
@@ -78,13 +86,15 @@ function isVectorMap(map: google.maps.Map): boolean {
   return map.getRenderingType() === vectorType;
 }
 
-function MapBridge({ is3d, heading, onReady, onMapClick }: CallbackProps) {
+function MapBridge({ is3d, heading, onReady, onMapClick, onTilesLoaded }: CallbackProps) {
   const map = useMap();
   const readyRef = useRef(onReady);
   const clickRef = useRef(onMapClick);
+  const tilesRef = useRef(onTilesLoaded);
   const cameraRef = useRef({ is3d, heading });
   readyRef.current = onReady;
   clickRef.current = onMapClick;
+  tilesRef.current = onTilesLoaded;
   cameraRef.current = { is3d, heading };
 
   useEffect(() => {
@@ -118,13 +128,31 @@ function MapBridge({ is3d, heading, onReady, onMapClick }: CallbackProps) {
           east: northEast.lng(),
         };
       },
+      resize: () => {
+        const g = (
+          window as unknown as {
+            google?: { maps?: { event?: { trigger?: (inst: unknown, ev: string) => void } } };
+          }
+        ).google;
+        g?.maps?.event?.trigger?.(map, "resize");
+      },
     });
 
     const clickListener = map.addListener("click", (event: google.maps.MapMouseEvent) => {
       const point = event.latLng;
       if (point) clickRef.current?.(point.lat(), point.lng());
     });
-    return () => clickListener.remove();
+    const tilesListener = map.addListener("tilesloaded", () => {
+      tilesRef.current();
+    });
+    const idleListener = map.addListener("idle", () => {
+      tilesRef.current();
+    });
+    return () => {
+      clickListener.remove();
+      tilesListener.remove();
+      idleListener.remove();
+    };
   }, [map]);
 
   useEffect(() => {
@@ -161,7 +189,7 @@ function markerContent(
     "--progress",
     `${done ? Math.max(0, Math.min(100, building.suitability)) * 3.6 : 0}deg`,
   );
-  marker.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${selected ? 13 : 18}" height="${selected ? 13 : 18}" viewBox="0 0 24 24" fill="none" stroke="${selected ? "#d4f56a" : "#f2f2f2"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/></svg>`;
+  marker.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="${selected ? 13 : 18}" height="${selected ? 13 : 18}" viewBox="0 0 24 24" fill="none" stroke="${selected ? "#0a0b0a" : "#d4f56a"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/></svg>`;
   container.append(marker);
 
   if (selected) {
@@ -235,7 +263,13 @@ function createOverlayPin(opts: {
 
   const overlay = new HtmlPinOverlay();
   return {
-    attach: (m) => overlay.setMap(m),
+    attach: (m) => {
+      try {
+        overlay.setMap(m);
+      } catch {
+        // Ignore teardown errors when Google Maps tears down the container early
+      }
+    },
   };
 }
 
@@ -267,7 +301,11 @@ function createPinHandle(
     marker.addEventListener("gmp-click", opts.onClick);
     return {
       attach: (m) => {
-        marker.map = m;
+        try {
+          marker.map = m;
+        } catch {
+          // Ignore Google Maps AdvancedMarkerElement detach crash during unmount/auth failure
+        }
       },
     };
   }
@@ -1276,14 +1314,22 @@ export default function MapView({
   missingKeyLabel,
   loadErrorLabel,
   refererErrorLabel,
+  loadingMapLabel,
+  loadingSlowLabel,
+  retryLabel,
   hasApiKey,
   onSelect,
   onMapClick,
   onReady,
   panelPolygons,
+  colorScheme = "dark",
 }: Props) {
+  const isLight = colorScheme === "light";
   const status = useApiLoadingStatus();
   const [authError, setAuthError] = useState<"auth" | "referer" | null>(null);
+  const [tilesReady, setTilesReady] = useState(false);
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     const win = window as unknown as { gm_authFailure?: () => void };
@@ -1308,39 +1354,121 @@ export default function MapView({
     };
   }, []);
 
+  const hasMapFailure =
+    authError !== null ||
+    status === APILoadingStatus.AUTH_FAILURE ||
+    status === APILoadingStatus.FAILED;
+
+  useEffect(() => {
+    if (!hasApiKey || hasMapFailure || tilesReady) return;
+    const timeoutId = window.setTimeout(() => {
+      setLoadTimedOut(true);
+    }, 12_000);
+    return () => window.clearTimeout(timeoutId);
+  }, [hasApiKey, hasMapFailure, tilesReady, retryCount]);
+
+  useEffect(() => {
+    if (status === APILoadingStatus.LOADED && tilesReady) {
+      setLoadTimedOut(false);
+    }
+  }, [status, tilesReady]);
+
+  const handleRetry = () => {
+    if (hasMapFailure && typeof window !== "undefined") {
+      window.location.reload();
+      return;
+    }
+    setAuthError(null);
+    setLoadTimedOut(false);
+    setTilesReady(false);
+    setRetryCount((c) => c + 1);
+  };
+
   if (!hasApiKey) {
     return (
-      <div className="grid h-full w-full place-items-center bg-background p-6 text-center">
-        <p className="glass max-w-md rounded-2xl px-4 py-3 text-sm text-warning">
+      <div
+        className={
+          isLight
+            ? "grid h-full w-full place-items-center bg-[#f3f6f4] p-6 text-center"
+            : "grid h-full w-full place-items-center bg-background p-6 text-center"
+        }
+      >
+        <p
+          className={
+            isLight
+              ? "max-w-md rounded-2xl border border-amber-200 bg-white px-4 py-3 text-sm text-amber-800 shadow-sm"
+              : "glass max-w-md rounded-2xl px-4 py-3 text-sm text-warning"
+          }
+        >
           {missingKeyLabel}
         </p>
       </div>
     );
   }
 
-  if (
-    authError !== null ||
-    status === APILoadingStatus.AUTH_FAILURE ||
-    status === APILoadingStatus.FAILED
-  ) {
+  if (hasMapFailure) {
     const originPattern = typeof window !== "undefined" ? `${window.location.origin}/*` : "";
     return (
-      <div className="grid h-full w-full place-items-center bg-background p-6 text-center">
-        <div className="glass max-w-md rounded-2xl px-5 py-4 text-sm text-destructive">
-          <p>{authError === "referer" ? refererErrorLabel : loadErrorLabel}</p>
+      <div
+        className={
+          isLight
+            ? "grid h-full w-full place-items-center bg-[#eef3ef] p-6 text-center"
+            : "grid h-full w-full place-items-center bg-background p-6 text-center"
+        }
+      >
+        <div
+          className={
+            isLight
+              ? "max-w-md space-y-3 rounded-2xl border border-neutral-200 bg-white px-5 py-4 text-sm text-neutral-700 shadow-sm"
+              : "glass max-w-md space-y-3 rounded-2xl px-5 py-4 text-sm text-destructive"
+          }
+        >
+          <p className={isLight ? "font-medium text-neutral-800" : undefined}>
+            {authError === "referer" ? refererErrorLabel : loadErrorLabel}
+          </p>
           {authError === "referer" && originPattern && (
-            <code className="mt-2 block select-all break-all rounded-lg bg-background/80 px-3 py-1.5 text-xs text-foreground">
+            <code
+              className={
+                isLight
+                  ? "block select-all break-all rounded-lg bg-[#f4fbe6] px-3 py-1.5 text-xs text-[#365314]"
+                  : "block select-all break-all rounded-lg bg-background/80 px-3 py-1.5 text-xs text-foreground"
+              }
+            >
               {originPattern}
             </code>
           )}
+          <button
+            type="button"
+            onClick={handleRetry}
+            className={
+              isLight
+                ? "inline-flex h-9 items-center gap-1.5 rounded-full bg-[#4d7c0f] px-4 text-xs font-semibold text-white hover:bg-[#3f6212]"
+                : "inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground hover:opacity-90"
+            }
+          >
+            <RotateCcw className="size-3.5" />
+            {retryLabel}
+          </button>
         </div>
       </div>
     );
   }
 
+  const showLoadingOverlay =
+    !tilesReady &&
+    (status === APILoadingStatus.LOADING || status === APILoadingStatus.NOT_LOADED || !tilesReady);
+
   return (
-    <div className="sr-google-map relative h-full w-full" aria-label="3D Building solar map">
+    <div
+      className={
+        isLight
+          ? "relative h-full w-full bg-[#eef3ef] text-neutral-900 isolation-isolate"
+          : "sr-google-map relative h-full w-full"
+      }
+      aria-label="3D Building solar map"
+    >
       <GoogleMap
+        key={`${retryCount}-${colorScheme}`}
         {...(GOOGLE_MAPS_MAP_ID ? { mapId: GOOGLE_MAPS_MAP_ID } : {})}
         internalUsageAttributionIds={["gmp_mcp_codeassist_v1_aistudio"]}
         defaultCenter={THANE_CENTER}
@@ -1349,13 +1477,22 @@ export default function MapView({
         defaultHeading={25}
         maxZoom={21}
         mapTypeId={mapType}
-        colorScheme={ColorScheme.DARK}
-        backgroundColor="#0b0b0b"
+        colorScheme={isLight ? ColorScheme.LIGHT : ColorScheme.DARK}
+        backgroundColor={isLight ? "#eef3ef" : "#0b0b0b"}
         gestureHandling="greedy"
         disableDefaultUI={true}
         style={{ width: "100%", height: "100%" }}
       >
-        <MapBridge is3d={is3d} heading={heading} onReady={onReady} onMapClick={onMapClick} />
+        <MapBridge
+          is3d={is3d}
+          heading={heading}
+          onReady={onReady}
+          onMapClick={onMapClick}
+          onTilesLoaded={() => {
+            setTilesReady(true);
+            setLoadTimedOut(false);
+          }}
+        />
         <GoogleMapLayers
           buildings={buildings}
           analyzed={analyzed}
@@ -1372,6 +1509,77 @@ export default function MapView({
           onSelect={onSelect}
         />
       </GoogleMap>
+
+      {showLoadingOverlay && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={
+            isLight
+              ? "pointer-events-auto absolute inset-0 z-10 grid place-items-center bg-[#eef3ef]/95 p-6 text-center backdrop-blur-sm"
+              : "pointer-events-auto absolute inset-0 z-10 grid place-items-center bg-[#090b0c]/95 p-6 text-center backdrop-blur-sm"
+          }
+        >
+          <div
+            className={
+              isLight
+                ? "flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-6 py-5 shadow-sm"
+                : "glass flex max-w-sm flex-col items-center gap-3 rounded-2xl border border-[#d4f56a]/30 px-6 py-5"
+            }
+          >
+            <div
+              className={
+                isLight
+                  ? "grid size-12 place-items-center rounded-full bg-[#365314] shadow-sm"
+                  : undefined
+              }
+            >
+              <BrandLogo className={isLight ? "h-6 w-auto" : "h-9 w-auto"} />
+            </div>
+            <div
+              className={
+                isLight
+                  ? "flex items-center gap-2 text-sm font-semibold text-neutral-800"
+                  : "flex items-center gap-2 text-sm font-semibold text-foreground"
+              }
+            >
+              <Loader2
+                className={
+                  isLight
+                    ? "size-4 animate-spin text-[#4d7c0f]"
+                    : "size-4 animate-spin text-[#d4f56a]"
+                }
+              />
+              <span>{loadingMapLabel}</span>
+            </div>
+            {loadTimedOut && (
+              <div className="space-y-2.5 pt-1">
+                <p
+                  className={
+                    isLight
+                      ? "text-xs leading-relaxed text-amber-700"
+                      : "text-xs leading-relaxed text-warning"
+                  }
+                >
+                  {loadingSlowLabel}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleRetry}
+                  className={
+                    isLight
+                      ? "inline-flex h-9 items-center gap-1.5 rounded-full bg-[#4d7c0f] px-4 text-xs font-semibold text-white hover:bg-[#3f6212]"
+                      : "inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground hover:opacity-90"
+                  }
+                >
+                  <RotateCcw className="size-3.5" />
+                  {retryLabel}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Loader2, RotateCcw, Send, Sparkles, Sun, X } from "lucide-react";
+import {
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  CheckCircle2,
+  CloudRain,
+  Copy,
+  IndianRupee,
+  LayoutGrid,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  TrendingUp,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   fetchSolarResearch,
@@ -24,9 +42,11 @@ interface SolarAdvisorProps {
   inputs: Inputs | null;
   result: Result | null;
   panelFit?: RoofPanelFit | null | undefined;
-  variant?: "glass" | "card" | undefined;
+  variant?: "glass" | "card" | "full" | undefined;
   compact?: boolean | undefined;
   onClose?: (() => void) | undefined;
+  closeLabel?: string | undefined;
+  headerAction?: React.ReactNode | undefined;
   className?: string | undefined;
 }
 
@@ -38,14 +58,18 @@ export function SolarAdvisor({
   variant = "glass",
   compact = false,
   onClose,
+  closeLabel,
+  headerAction,
   className,
 }: SolarAdvisorProps) {
+  const isFull = variant === "full";
   const { lang, t, researchMap, saveResearch } = useSolar();
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -101,7 +125,21 @@ export function SolarAdvisor({
     scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [messages, streaming]);
 
+  const promptCards = [
+    { label: t.aiCardPayback, prompt: t.aiPromptPayback, icon: TrendingUp },
+    { label: t.aiCardSubsidy, prompt: t.aiPromptSubsidy, icon: IndianRupee },
+    { label: t.aiCardSizing, prompt: t.aiPromptSizing, icon: LayoutGrid },
+    { label: t.aiCardMonsoon, prompt: t.aiPromptMonsoon, icon: CloudRain },
+  ];
   const prompts = [t.aiPromptPayback, t.aiPromptSubsidy, t.aiPromptSizing, t.aiPromptMonsoon];
+
+  const handleCopy = (id: string, text: string) => {
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedId(id);
+    window.setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1600);
+  };
 
   const runPastReportAudit = async () => {
     if (!building || !inputs || !result || auditing) return;
@@ -204,28 +242,55 @@ export function SolarAdvisor({
     <section
       aria-label={t.aiAdvisor}
       className={cn(
-        variant === "glass"
-          ? "glass pointer-events-auto flex flex-col rounded-[18px] p-4"
-          : "flex flex-col rounded-xl border border-border bg-card p-5",
-        (streaming || auditing) && "sr-ai-shimmer border-primary/40",
+        isFull
+          ? "flex min-h-0 flex-1 w-full flex-col bg-[#0d0e0d] text-neutral-100"
+          : variant === "glass"
+            ? "glass pointer-events-auto flex flex-col rounded-[18px] p-4"
+            : "flex flex-col rounded-xl border border-border bg-card p-5",
+        !isFull && (streaming || auditing) && "sr-ai-shimmer border-primary/40",
         className,
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
-            <Sparkles className="size-4" />
-          </span>
-          <div>
-            <h3 className="text-sm font-semibold leading-tight">{t.aiAdvisor}</h3>
-            <p className="mt-0.5 text-[11px] leading-tight text-muted-foreground">
+      <div
+        className={cn(
+          "flex shrink-0 items-center justify-between gap-2",
+          isFull ? "border-b border-white/[0.07] bg-[#0d0e0d] px-5 py-3.5" : "items-start",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          {!isFull && (
+            <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary">
+              <Sparkles className="size-4" />
+            </span>
+          )}
+          {isFull && (
+            <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[#d4f56a]/40 bg-[#d4f56a]/15 text-[#d4f56a]">
+              <Sparkles className="size-4" />
+            </span>
+          )}
+          <div className="min-w-0">
+            <h3
+              className={cn(
+                "truncate font-semibold leading-tight",
+                isFull ? "text-[14px] tracking-tight text-white" : "text-sm",
+              )}
+            >
+              {t.aiAdvisor}
+            </h3>
+            <p
+              className={cn(
+                "mt-0.5 truncate text-xs leading-tight tabular-nums",
+                isFull ? "text-[#d4f56a]/85" : "text-muted-foreground",
+              )}
+            >
               {building
                 ? `${building.name} · ${fmt(result?.systemKw ?? 0, 1)} kW`
                 : t.aiAdvisorSubtitle}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
+          {headerAction}
           {messages.length > 0 && (
             <button
               type="button"
@@ -236,66 +301,135 @@ export function SolarAdvisor({
               }}
               title={t.aiClear}
               aria-label={t.aiClear}
-              className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className={cn(
+                "grid place-items-center transition-colors focus-visible:outline-none focus-visible:ring-2",
+                isFull
+                  ? "size-8 rounded-full border border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:border-[#d4f56a]/40 hover:text-[#d4f56a] focus-visible:ring-[#d4f56a]"
+                  : "size-7 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring",
+              )}
             >
-              <RotateCcw className="size-3.5" />
+              <RotateCcw className={isFull ? "size-3.5" : "size-3.5"} />
             </button>
           )}
-          {onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t.aiClear}
-              className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-4" />
-            </button>
-          )}
+          {onClose &&
+            (isFull ? (
+              <button
+                type="button"
+                onClick={onClose}
+                title={closeLabel ?? t.exitAiChatMode}
+                aria-label={closeLabel ?? t.exitAiChatMode}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#d4f56a]/40 bg-[#d4f56a]/10 px-3 text-xs font-semibold text-[#d4f56a] transition-colors hover:bg-[#d4f56a] hover:text-[#0a0b0a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+              >
+                <SlidersHorizontal className="size-3.5" />
+                <span>{t.aiBackToControls}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                title={closeLabel ?? t.aiClear}
+                aria-label={closeLabel ?? t.aiClear}
+                className="grid size-7 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-4" />
+              </button>
+            ))}
         </div>
       </div>
 
-      {/* Past solar archive verification bar */}
-      {building && result && (
+      {/* Past solar archive verification bar (compact/card mode only; full chat keeps it minimal in the composer) */}
+      {!isFull && building && result && (
         <div className="mt-3 rounded-xl border border-border bg-background/50 p-2.5">
           {research?.calibration ? (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1 font-semibold text-primary">
-                  <CheckCircle2 className="size-3.5" />
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 font-semibold",
+                    isFull ? "text-[#d4f56a]" : "text-primary",
+                  )}
+                >
+                  <CheckCircle2 className="size-3.5 text-[#d4f56a]" />
                   {t.calibratedBadge}
                 </span>
                 <button
                   type="button"
                   disabled={auditing}
                   onClick={() => void runPastReportAudit()}
-                  className="text-[11px] font-medium text-muted-foreground hover:text-primary"
+                  className={cn(
+                    "text-[11px] font-medium transition-colors",
+                    isFull
+                      ? "text-neutral-400 hover:text-[#d4f56a]"
+                      : "text-muted-foreground hover:text-primary",
+                  )}
                 >
                   {auditing ? t.auditingRoof : t.aiAuditTitle}
                 </button>
               </div>
               <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-                <div className="rounded-lg bg-accent/60 px-2 py-1">
-                  <div className="text-[10px] text-muted-foreground">{t.measuredGhi}</div>
-                  <div className="font-bold tabular-nums">
+                <div
+                  className={cn(
+                    "rounded-xl px-2.5 py-1.5",
+                    isFull ? "border border-white/[0.07] bg-[#161916]" : "bg-accent/60",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "text-[10px]",
+                      isFull ? "text-neutral-400" : "text-muted-foreground",
+                    )}
+                  >
+                    {t.measuredGhi}
+                  </div>
+                  <div className={cn("font-bold tabular-nums", isFull && "text-white")}>
                     {fmt(research.calibration.annualGhiKwhM2)} kWh/m²
                   </div>
                 </div>
-                <div className="rounded-lg bg-accent/60 px-2 py-1">
-                  <div className="text-[10px] text-muted-foreground">{t.sunshineHours}</div>
-                  <div className="font-bold tabular-nums">
+                <div
+                  className={cn(
+                    "rounded-xl px-2.5 py-1.5",
+                    isFull ? "border border-white/[0.07] bg-[#161916]" : "bg-accent/60",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "text-[10px]",
+                      isFull ? "text-neutral-400" : "text-muted-foreground",
+                    )}
+                  >
+                    {t.sunshineHours}
+                  </div>
+                  <div className={cn("font-bold tabular-nums", isFull && "text-white")}>
                     {fmt(research.calibration.sunshineHoursPerYear)} h
                   </div>
                 </div>
-                <div className="rounded-lg bg-accent/60 px-2 py-1">
-                  <div className="text-[10px] text-muted-foreground">{t.thermalPr}</div>
-                  <div className="font-bold tabular-nums">
+                <div
+                  className={cn(
+                    "rounded-xl px-2.5 py-1.5",
+                    isFull ? "border border-white/[0.07] bg-[#161916]" : "bg-accent/60",
+                  )}
+                >
+                  <div
+                    className={cn(
+                      "text-[10px]",
+                      isFull ? "text-neutral-400" : "text-muted-foreground",
+                    )}
+                  >
+                    {t.thermalPr}
+                  </div>
+                  <div className={cn("font-bold tabular-nums", isFull && "text-white")}>
                     {research.calibration.tempDeratedPr.toFixed(2)} (
                     {research.calibration.meanTempC}°C)
                   </div>
                 </div>
               </div>
               {research.sources.length > 0 && (
-                <div className="text-[10px] leading-tight text-muted-foreground">
+                <div
+                  className={cn(
+                    "text-[10px] leading-tight",
+                    isFull ? "text-neutral-500" : "text-muted-foreground",
+                  )}
+                >
                   {t.researchSources}: {research.sources.join(" · ")}
                 </div>
               )}
@@ -306,7 +440,10 @@ export function SolarAdvisor({
               disabled={auditing}
               onClick={() => void runPastReportAudit()}
               className={cn(
-                "flex w-full items-center justify-center gap-2 rounded-lg bg-primary/15 px-3 py-1.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/25 disabled:opacity-80",
+                "flex w-full items-center justify-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-80",
+                isFull
+                  ? "bg-[#d4f56a] text-[#0a0b0a] hover:bg-[#bef264]"
+                  : "bg-primary/15 text-primary hover:bg-primary/25",
                 auditing && "sr-ai-shimmer",
               )}
             >
@@ -324,86 +461,244 @@ export function SolarAdvisor({
       )}
 
       {messages.length === 0 ? (
-        <div className="mt-3 flex flex-col gap-2.5">
-          <p className="text-xs leading-relaxed text-muted-foreground">{t.aiEmptyHint}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {prompts.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                disabled={streaming}
-                onClick={() => void sendQuestion(prompt)}
-                className="rounded-lg border border-border bg-accent/60 px-2.5 py-1.5 text-left text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent disabled:opacity-50"
-              >
-                {prompt}
-              </button>
-            ))}
+        isFull ? (
+          <div className="sr-scrollbar flex min-h-0 flex-1 flex-col justify-center overflow-y-auto bg-[#0d0e0d] px-5 py-6">
+            <div className="mx-auto flex w-full max-w-sm flex-col items-start">
+              <div className="mb-3 grid size-11 place-items-center rounded-full border border-[#d4f56a]/40 bg-[#d4f56a]/15 text-[#d4f56a] shadow-[0_0_24px_rgba(212,245,106,0.16)]">
+                <Sparkles className="size-5" />
+              </div>
+              <h2 className="text-[22px] font-bold leading-snug tracking-tight text-white">
+                {t.aiWelcomePrefix} <span className="text-[#d4f56a]">{t.aiAdvisor}</span>
+              </h2>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-neutral-400">
+                {t.aiWelcomeSub}
+              </p>
+
+              <div className="mt-5 grid w-full grid-cols-2 gap-2.5">
+                {promptCards.map((card) => (
+                  <button
+                    key={card.prompt}
+                    type="button"
+                    disabled={streaming}
+                    onClick={() => void sendQuestion(card.prompt)}
+                    className="group flex flex-col justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#141614] p-3.5 text-left transition-all hover:border-[#d4f56a]/50 hover:bg-[#191d18] disabled:opacity-50"
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <span className="grid size-7 place-items-center rounded-full bg-[#d4f56a] text-[#0a0b0a] transition-transform group-hover:scale-105">
+                        <card.icon className="size-3.5" />
+                      </span>
+                      <ArrowUpRight className="size-3.5 text-neutral-500 transition-colors group-hover:text-[#d4f56a]" />
+                    </div>
+                    <span className="text-xs font-semibold leading-snug text-neutral-100">
+                      {card.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="mt-3 flex flex-col gap-2.5">
+            <p className="text-xs leading-relaxed text-muted-foreground">{t.aiEmptyHint}</p>
+            <div className="flex flex-wrap gap-1.5">
+              {prompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void sendQuestion(prompt)}
+                  className="rounded-lg border border-border bg-accent/60 px-2.5 py-1.5 text-left text-[11px] font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-accent disabled:opacity-50"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          </div>
+        )
       ) : (
         <div
           ref={scrollRef}
           className={cn(
-            "no-scrollbar mt-3 flex flex-col gap-2.5 overflow-y-auto pr-0.5",
-            compact ? "max-h-36" : "max-h-64",
+            "flex flex-col overflow-y-auto",
+            isFull
+              ? "sr-scrollbar min-h-0 flex-1 gap-4 bg-[#0d0e0d] px-5 py-5"
+              : cn("no-scrollbar mt-3 gap-2.5 pr-0.5", compact ? "max-h-36" : "max-h-64"),
           )}
         >
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className={cn(
-                "rounded-xl px-3 py-2 text-xs leading-relaxed",
-                m.role === "user"
-                  ? "ml-6 self-end bg-primary/15 text-foreground"
-                  : "mr-3 border border-border bg-background/60 text-foreground",
-              )}
-            >
-              {m.content ? (
-                <SafeMessageText text={m.content} />
+          {messages.map((m) =>
+            isFull ? (
+              m.role === "user" ? (
+                <div
+                  key={m.id}
+                  className="ml-auto max-w-[85%] rounded-2xl rounded-tr-sm border border-white/[0.08] bg-[#1a1d1a] px-4 py-2.5 text-[13px] leading-relaxed text-neutral-100"
+                >
+                  <SafeMessageText text={m.content} />
+                </div>
               ) : (
-                <AiThinkingWave label={t.aiThinking} />
-              )}
-            </div>
-          ))}
+                <div key={m.id} className="max-w-[92%] space-y-1.5">
+                  <div className="rounded-2xl rounded-tl-sm border border-white/[0.07] bg-[#141614] px-4 py-3 text-[13px] leading-relaxed text-neutral-200">
+                    {m.content ? (
+                      <SafeMessageText text={m.content} />
+                    ) : (
+                      <AiThinkingWave label={t.aiThinking} />
+                    )}
+                  </div>
+                  {m.content && (
+                    <div className="flex items-center gap-2 pl-1">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(m.id, m.content)}
+                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-white/[0.06] hover:text-[#d4f56a]"
+                      >
+                        {copiedId === m.id ? (
+                          <>
+                            <Check className="size-3 text-[#d4f56a]" />
+                            <span className="text-[#d4f56a]">{t.aiCopied}</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="size-3" />
+                            <span>{t.aiCopy}</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )
+            ) : (
+              <div
+                key={m.id}
+                className={cn(
+                  "rounded-xl px-3 py-2 text-xs leading-relaxed",
+                  m.role === "user"
+                    ? "ml-6 self-end bg-primary/15 text-foreground"
+                    : "mr-3 border border-border bg-background/60 text-foreground",
+                )}
+              >
+                {m.content ? (
+                  <SafeMessageText text={m.content} />
+                ) : (
+                  <AiThinkingWave label={t.aiThinking} />
+                )}
+              </div>
+            ),
+          )}
         </div>
       )}
 
       {error && (
-        <p className="mt-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+        <p
+          className={cn(
+            "rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive",
+            isFull ? "mx-5 mb-2" : "mt-2",
+          )}
+        >
           {error}
         </p>
       )}
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void sendQuestion(draft);
-        }}
-        className="mt-3 flex items-center gap-2"
-      >
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={t.aiPlaceholder}
-          aria-label={t.aiPlaceholder}
-          maxLength={600}
-          className="h-9 min-w-0 flex-1 rounded-xl border border-border bg-background/70 px-3 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
-        />
-        <Button
-          type="submit"
-          size="sm"
-          disabled={streaming || draft.trim().length < 2}
-          aria-label={t.aiSend}
-          className="h-9 shrink-0 rounded-xl px-3"
+      {isFull ? (
+        <div className="shrink-0 border-t border-white/[0.07] bg-[#0d0e0d] px-5 pb-4 pt-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendQuestion(draft);
+            }}
+            className="rounded-2xl border border-white/[0.1] bg-[#141614] p-3 transition-colors focus-within:border-[#d4f56a]/55"
+          >
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={t.aiPlaceholder}
+              aria-label={t.aiPlaceholder}
+              maxLength={600}
+              className="mb-2.5 h-7 w-full bg-transparent px-0.5 text-[13px] text-neutral-100 outline-none placeholder:text-neutral-500"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    abortRef.current?.abort();
+                    setMessages([]);
+                    setError(null);
+                  }}
+                  title={t.aiChipNewChat}
+                  aria-label={t.aiChipNewChat}
+                  className="grid size-8 place-items-center rounded-full border border-white/[0.1] bg-white/[0.04] text-neutral-300 transition-colors hover:border-[#d4f56a]/45 hover:text-[#d4f56a]"
+                >
+                  <Plus className="size-3.5" />
+                </button>
+                {building && result && (
+                  <button
+                    type="button"
+                    disabled={auditing}
+                    onClick={() => void runPastReportAudit()}
+                    className={cn(
+                      "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[11px] font-semibold transition-colors",
+                      research?.calibration
+                        ? "border-[#d4f56a]/45 bg-[#d4f56a]/15 text-[#d4f56a]"
+                        : "border-white/[0.1] bg-white/[0.04] text-neutral-300 hover:border-[#d4f56a]/45 hover:text-[#d4f56a]",
+                    )}
+                  >
+                    <Sun className="size-3" />
+                    <span>{t.aiChipAudit}</span>
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={streaming || draft.trim().length < 2}
+                aria-label={t.aiSend}
+                title={t.aiSend}
+                className="grid size-8 shrink-0 place-items-center rounded-full bg-[#d4f56a] text-[#0a0b0a] transition-colors hover:bg-[#bef264] disabled:bg-white/[0.08] disabled:text-neutral-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+              >
+                {streaming ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <ArrowUp className="size-4" />
+                )}
+              </button>
+            </div>
+          </form>
+          <p className="mt-2 text-center text-[11px] leading-tight text-neutral-500">
+            {t.aiDisclaimer}
+          </p>
+        </div>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendQuestion(draft);
+          }}
+          className="mt-3 flex shrink-0 items-center gap-2"
         >
-          {streaming ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <Send className="size-3.5" />
-          )}
-          <span className="hidden sm:inline">{t.aiSend}</span>
-        </Button>
-      </form>
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={t.aiPlaceholder}
+            aria-label={t.aiPlaceholder}
+            maxLength={600}
+            className="h-9 min-w-0 flex-1 rounded-xl border border-border bg-background/70 px-3 text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
+          />
+          <Button
+            type="submit"
+            size="sm"
+            disabled={streaming || draft.trim().length < 2}
+            aria-label={t.aiSend}
+            className="h-9 shrink-0 rounded-xl px-3"
+          >
+            {streaming ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Send className="size-3.5" />
+            )}
+            <span className="hidden sm:inline">{t.aiSend}</span>
+          </Button>
+        </form>
+      )}
     </section>
   );
 }
@@ -420,7 +715,7 @@ function SafeMessageText({ text }: { text: string }) {
           <p key={i}>
             {segments.map((seg, j) =>
               seg.startsWith("**") && seg.endsWith("**") && seg.length > 4 ? (
-                <strong key={j} className="font-semibold text-foreground">
+                <strong key={j} className="font-semibold text-white">
                   {seg.slice(2, -2)}
                 </strong>
               ) : (

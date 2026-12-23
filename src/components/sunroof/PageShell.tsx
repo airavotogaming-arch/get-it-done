@@ -27,7 +27,9 @@ export function PageShell({ title, subtitle, breadcrumb, action, children }: Pag
               to="/"
               className="inline-flex items-center gap-2 whitespace-nowrap font-bold tracking-tight text-foreground transition-colors hover:text-primary"
             >
-              <BrandLogo className="h-5 w-auto" />
+              <span className="grid size-7 shrink-0 place-items-center rounded-full border border-[#d4f56a]/40 bg-[#d4f56a]/15">
+                <BrandLogo className="h-3.5 w-auto" />
+              </span>
               <span>{t.appName}</span>
             </Link>
             {breadcrumb && (

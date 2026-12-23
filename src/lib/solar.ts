@@ -4,6 +4,26 @@
 // PM Surya Ghar subsidy slabs, CEA grid emission factor) before relying on them.
 // ---------------------------------------------------------------------------
 export const PANEL_WATT_OPTIONS = [400, 450, 540, 550] as const;
+export const MIN_SIZABLE_BILL_INR = 100;
+export const MAX_MONTHLY_BILL_INR = 25_000_000;
+
+/**
+ * Sanitizes any user-entered monthly electricity bill:
+ * - empty / non-finite / negative -> 0
+ * - decimals -> nearest rupee
+ * - extreme values -> capped at MAX_MONTHLY_BILL_INR
+ */
+export function sanitizeMonthlyBill(raw: number | string | null | undefined): number {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return 0;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(MAX_MONTHLY_BILL_INR, Math.round(n));
+  }
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.min(MAX_MONTHLY_BILL_INR, Math.round(raw));
+}
 
 /**
  * All editable assumptions used by the solar estimate.
@@ -1203,14 +1223,15 @@ export function calc(
   const effectiveIrradiance = isCalibrated ? calibration!.annualGhiKwhM2 : cfg.peakSunHours * 365;
   const effectivePr = isCalibrated ? calibration!.tempDeratedPr : cfg.performanceRatio;
   const tariff = tariffFor(b.type, cfg);
-  const annualConsumptionKwh = tariff > 0 ? (Math.max(0, inp.bill) * 12) / tariff : 0;
+  const safeBill = sanitizeMonthlyBill(inp.bill);
+  const annualConsumptionKwh = tariff > 0 ? (safeBill * 12) / tariff : 0;
   const perPanelAnnualKwh =
     (panelWatt / 1000) * effectiveIrradiance * effectivePr * orientationFactor * tiltFactor;
   const demandMatchedPanels =
     perPanelAnnualKwh > 0 && annualConsumptionKwh > 0
       ? Math.max(1, Math.round(annualConsumptionKwh / perPanelAnnualKwh))
-      : maxPanels;
-  const recommendedPanels = maxPanels > 0 ? clamp(demandMatchedPanels, 1, maxPanels) : 0;
+      : 0;
+  const recommendedPanels = maxPanels > 0 ? clamp(demandMatchedPanels, 0, maxPanels) : 0;
 
   const requestedPanels = inp.panels ?? recommendedPanels;
   const panels = clamp(Math.floor(requestedPanels), 0, maxPanels);
@@ -1224,8 +1245,10 @@ export function calc(
     cfg.exportRate,
     netMetering,
   );
-  const annualBill = Math.max(0, inp.bill) * 12;
+  const annualBill = safeBill * 12;
   const annualSavings = Math.min(flow.rawSavings, annualBill);
+  const monthlySavings = safeBill > 0 ? Math.min(safeBill, Math.round(annualSavings / 12)) : 0;
+  const remainingMonthlyBill = Math.max(0, safeBill - monthlySavings);
   const co2 = annualKwh * cfg.gridFactor;
   const trees = co2 / cfg.co2PerTreeKg;
   const grossCost =
@@ -1309,6 +1332,8 @@ export function calc(
     annualConsumptionKwh,
     selfUsedKwh: flow.selfUsedKwh,
     exportedKwh: flow.exportedKwh,
+    monthlySavings,
+    remainingMonthlyBill,
     annualSavings,
     co2,
     trees,
@@ -1403,14 +1428,11 @@ export function estimateBillScenario(
   cfg: SolarConfig,
   calibration?: SiteSolarCalibration,
 ): BillScenario {
-  const safeBill = Math.max(
-    0,
-    Math.round(Number.isFinite(currentMonthlyBillInr) ? currentMonthlyBillInr : 0),
-  );
+  const safeBill = sanitizeMonthlyBill(currentMonthlyBillInr);
   const sim = calc(b, { ...inp, bill: safeBill, panels: null }, cfg, calibration);
   const annualSavings = Math.round(sim.annualSavings);
-  const monthlySavings = Math.round(sim.annualSavings / 12);
-  const newMonthlyBill = Math.max(0, safeBill - monthlySavings);
+  const monthlySavings = sim.monthlySavings;
+  const newMonthlyBill = sim.remainingMonthlyBill;
   const annualBillBefore = safeBill * 12;
   const annualBillAfter = Math.max(0, annualBillBefore - annualSavings);
   const estimatedMonthlyKwh = sim.tariff > 0 ? Math.round(safeBill / sim.tariff) : 0;

@@ -4,22 +4,32 @@ import {
   Calculator,
   FileText,
   GitCompareArrows,
-  LayoutDashboard,
+  Globe,
+  MessageSquareText,
   Settings,
 } from "lucide-react";
 import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
 import { BrandLogo } from "./BrandLogo";
 
-export function SidebarNav({ onDashboardClick }: { onDashboardClick?: () => void }) {
-  const { t } = useSolar();
+export function SidebarNav({
+  onDashboardClick,
+  showLangToggle = true,
+  hideMobile = false,
+}: {
+  onDashboardClick?: () => void;
+  tone?: "dark" | "light";
+  showLangToggle?: boolean;
+  hideMobile?: boolean;
+}) {
+  const { lang, setLang, t } = useSolar();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
 
   const items = [
     {
       to: "/" as const,
-      icon: LayoutDashboard,
-      label: t.dashboard,
+      icon: MessageSquareText,
+      label: t.panelTabChat,
       active: pathname === "/",
       onClick: onDashboardClick,
     },
@@ -56,34 +66,81 @@ export function SidebarNav({ onDashboardClick }: { onDashboardClick?: () => void
   ];
 
   return (
-    <nav
-      aria-label="Primary"
-      className="glass fixed inset-x-3 bottom-3 z-30 flex h-14 items-center justify-around rounded-full px-2 shadow-2xl lg:inset-x-auto lg:bottom-auto lg:left-3 lg:top-1/2 lg:h-auto lg:w-14 lg:-translate-y-1/2 lg:flex-col lg:justify-start lg:gap-1.5 lg:px-0 lg:py-2"
-    >
-      <Link
-        to="/"
-        title={t.appName}
-        aria-label={t.appName}
-        className="hidden size-10 place-items-center rounded-full border border-primary/35 bg-[#0c0e0d] transition-transform hover:scale-105 lg:mb-2 lg:grid"
+    <>
+      {/* Desktop: flush edge-to-edge dark obsidian vertical rail with electric lime active button */}
+      <nav
+        aria-label="Primary"
+        className="fixed inset-y-0 left-0 z-40 hidden w-14 flex-col items-center justify-between border-r border-white/[0.07] bg-[#0c0d0c] py-3.5 text-neutral-400 lg:flex"
       >
-        <BrandLogo className="h-5 w-auto" />
-      </Link>
-      {items.map((item) => (
-        <Link
-          key={item.to}
-          to={item.to}
-          onClick={item.onClick}
-          title={item.label}
-          aria-label={item.label}
-          aria-current={item.active ? "page" : undefined}
-          className={cn(
-            "grid size-10 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            item.active && "bg-accent text-primary",
-          )}
+        <div className="flex flex-col items-center gap-2">
+          <Link
+            to="/"
+            onClick={onDashboardClick}
+            title={t.appName}
+            aria-label={t.appName}
+            className="mb-3 grid size-9 place-items-center rounded-full border border-[#d4f56a]/45 bg-[#d4f56a]/15 shadow-[0_0_18px_rgba(212,245,106,0.16)] transition-transform hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+          >
+            <BrandLogo className="h-[18px] w-auto" />
+          </Link>
+          {items.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              onClick={item.onClick}
+              title={item.label}
+              aria-label={item.label}
+              aria-current={item.active ? "page" : undefined}
+              className={cn(
+                "grid size-9 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]",
+                item.active
+                  ? "bg-[#d4f56a] text-[#0a0b0a] shadow-[0_0_18px_rgba(212,245,106,0.22)]"
+                  : "text-neutral-400 hover:bg-white/[0.07] hover:text-[#d4f56a]",
+              )}
+            >
+              <item.icon className="size-[18px]" />
+            </Link>
+          ))}
+        </div>
+
+        {showLangToggle && (
+          <button
+            type="button"
+            onClick={() => setLang(lang === "en" ? "mr" : "en")}
+            title={lang === "en" ? "मराठी" : "English"}
+            aria-label={lang === "en" ? "Switch to Marathi" : "Switch to English"}
+            className="grid size-9 place-items-center rounded-full border border-[#d4f56a]/30 bg-[#151814] text-[#d4f56a] transition-colors hover:border-[#d4f56a]/60 hover:bg-[#d4f56a]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
+          >
+            <Globe className="size-4" />
+          </button>
+        )}
+      </nav>
+
+      {/* Mobile: flush dark obsidian bottom bar */}
+      {!hideMobile && (
+        <nav
+          aria-label="Mobile navigation"
+          className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-white/[0.08] bg-[#0c0d0c] px-2 text-neutral-400 lg:hidden"
         >
-          <item.icon className="size-5" />
-        </Link>
-      ))}
-    </nav>
+          {items.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              onClick={item.onClick}
+              title={item.label}
+              aria-label={item.label}
+              aria-current={item.active ? "page" : undefined}
+              className={cn(
+                "grid size-9 place-items-center rounded-full transition-colors",
+                item.active
+                  ? "bg-[#d4f56a] text-[#0a0b0a]"
+                  : "text-neutral-400 hover:bg-white/[0.07] hover:text-[#d4f56a]",
+              )}
+            >
+              <item.icon className="size-[18px]" />
+            </Link>
+          ))}
+        </nav>
+      )}
+    </>
   );
 }

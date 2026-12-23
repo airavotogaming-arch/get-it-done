@@ -1,5 +1,8 @@
 import { lazy, Suspense } from "react";
+import { Loader2 } from "lucide-react";
 import { ClientOnly, createFileRoute } from "@tanstack/react-router";
+import { BrandLogo } from "@/components/sunroof/BrandLogo";
+import { useSolar } from "@/lib/solar-context";
 
 const CHUNK_RELOAD_KEY = "sunroof_chunk_reload_at";
 
@@ -66,11 +69,36 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-function Index() {
-  const loading = <div className="min-h-screen bg-background" />;
+function MapLoadingShell({ label }: { label: string }) {
   return (
-    <ClientOnly fallback={loading}>
-      <Suspense fallback={loading}>
+    <div
+      role="status"
+      aria-live="polite"
+      className="grid min-h-screen place-items-center bg-[#0a0b0a] p-6 text-center text-neutral-100"
+    >
+      <div className="flex max-w-sm flex-col items-center gap-4 rounded-2xl border border-[#d4f56a]/25 bg-[#121412] px-8 py-7 shadow-2xl">
+        <div className="grid size-12 place-items-center rounded-full border border-[#d4f56a]/40 bg-[#d4f56a]/15">
+          <BrandLogo className="h-6 w-auto" />
+        </div>
+        <div className="flex items-center gap-2.5 text-sm font-semibold text-neutral-100">
+          <Loader2 className="size-4 animate-spin text-[#d4f56a]" />
+          <span>{label}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LocalizedMapLoadingShell() {
+  const { t } = useSolar();
+  return <MapLoadingShell label={t.loadingMap} />;
+}
+
+function Index() {
+  const ssrFallback = <MapLoadingShell label="Loading Thane solar map…" />;
+  return (
+    <ClientOnly fallback={ssrFallback}>
+      <Suspense fallback={<LocalizedMapLoadingShell />}>
         <Dashboard />
       </Suspense>
     </ClientOnly>

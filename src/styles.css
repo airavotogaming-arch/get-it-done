@@ -82,41 +82,41 @@
 :root {
   --radius: 0.75rem;
   color-scheme: dark;
-  --background: oklch(0.171 0.004 197);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.203 0.005 197);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.203 0.005 197);
-  --popover-foreground: oklch(0.985 0 0);
+  --background: oklch(0.145 0.004 140);
+  --foreground: oklch(0.96 0.004 130);
+  --card: oklch(0.19 0.006 140);
+  --card-foreground: oklch(0.96 0.004 130);
+  --popover: oklch(0.19 0.006 140);
+  --popover-foreground: oklch(0.96 0.004 130);
   --primary: oklch(0.92 0.16 122);
-  --primary-foreground: oklch(0.171 0.004 197);
-  --secondary: oklch(0.25 0.006 197);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.25 0.006 197);
-  --muted-foreground: oklch(0.655 0.011 220);
+  --primary-foreground: oklch(0.145 0.004 140);
+  --secondary: oklch(0.22 0.008 140);
+  --secondary-foreground: oklch(0.96 0.004 130);
+  --muted: oklch(0.22 0.006 140);
+  --muted-foreground: oklch(0.66 0.012 135);
   --accent: oklch(1 0 0 / 7%);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --warning: oklch(0.78 0.15 70);
+  --accent-foreground: oklch(0.96 0.004 130);
+  --destructive: oklch(0.68 0.19 22);
+  --destructive-foreground: oklch(0.99 0 0);
+  --warning: oklch(0.84 0.14 110);
   /* Roof colouring on the map and its legend */
   --sun: var(--primary);
-  --border: oklch(1 0 0 / 8%);
-  --input: oklch(1 0 0 / 14%);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 12%);
   --ring: oklch(0.92 0.16 122);
-  --glass: oklch(0.171 0.004 197 / 85%);
-  --shadow-float: 0 18px 40px -18px oklch(0 0 0 / 70%);
+  --glass: oklch(0.155 0.005 140 / 90%);
+  --shadow-float: 0 18px 40px -18px oklch(0 0 0 / 78%);
   --chart-1: oklch(0.92 0.16 122);
-  --chart-2: oklch(0.78 0.15 70);
-  --chart-3: oklch(0.655 0.011 220);
-  --chart-4: oklch(0.985 0 0);
-  --chart-5: oklch(0.5 0.01 220);
-  --sidebar: oklch(0.14 0.004 197);
-  --sidebar-foreground: oklch(0.985 0 0);
+  --chart-2: oklch(0.76 0.15 135);
+  --chart-3: oklch(0.66 0.012 135);
+  --chart-4: oklch(0.96 0.004 130);
+  --chart-5: oklch(0.5 0.01 135);
+  --sidebar: oklch(0.135 0.004 140);
+  --sidebar-foreground: oklch(0.96 0.004 130);
   --sidebar-primary: oklch(0.92 0.16 122);
-  --sidebar-primary-foreground: oklch(0.171 0.004 197);
+  --sidebar-primary-foreground: oklch(0.145 0.004 140);
   --sidebar-accent: oklch(1 0 0 / 7%);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-accent-foreground: oklch(0.96 0.004 130);
   --sidebar-border: oklch(1 0 0 / 8%);
   --sidebar-ring: oklch(0.92 0.16 122);
 }
@@ -148,36 +148,49 @@
 
 @utility sr-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(212, 245, 106, 0.48) rgba(255, 255, 255, 0.06);
-  scrollbar-gutter: stable;
+  scrollbar-color: rgba(212, 245, 106, 0.35) rgba(255, 255, 255, 0.03);
   &::-webkit-scrollbar {
     width: 6px;
   }
   &::-webkit-scrollbar-track {
-    background: rgba(255, 255, 255, 0.04);
-    border-radius: 999px;
-    margin-block: 8px;
+    background: transparent;
   }
   &::-webkit-scrollbar-thumb {
-    background: rgba(212, 245, 106, 0.42);
+    background: rgba(212, 245, 106, 0.32);
     border-radius: 999px;
-    border: 1px solid rgba(11, 11, 11, 0.45);
   }
   &::-webkit-scrollbar-thumb:hover {
-    background: rgba(212, 245, 106, 0.72);
+    background: rgba(212, 245, 106, 0.6);
+  }
+}
+
+@utility sr-scrollbar-light {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 245, 106, 0.35) rgba(255, 255, 255, 0.03);
+  &::-webkit-scrollbar {
+    width: 6px;
+  }
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  &::-webkit-scrollbar-thumb {
+    background: rgba(212, 245, 106, 0.32);
+    border-radius: 999px;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background: rgba(212, 245, 106, 0.6);
   }
 }
 
 :root {
-  --bg: #0b0b0b;
-  --panel: #141414;
-  --panel-border: rgba(255, 255, 255, 0.06);
-  --text: #f2f2f2;
-  --muted: #8a8a8a;
+  --bg: #0a0b0a;
+  --panel: #131513;
+  --panel-border: rgba(255, 255, 255, 0.08);
+  --text: #f3f5f2;
+  --muted: #8c938a;
   --sr-lime: #d4f56a;
 }
 
-/* Google Maps applies its built-in dark color scheme; keep the canvas near-black. */
 .sr-google-map {
   background: var(--bg);
   color: var(--text);
@@ -198,10 +211,11 @@
   width: 36px;
   height: 36px;
   place-items: center;
-  border: 2px solid #555;
+  border: 2px solid rgba(212, 245, 106, 0.45);
   border-radius: 50%;
-  background: #1a1a1a;
-  color: #f2f2f2;
+  background: #141614;
+  color: #f3f5f2;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
   box-sizing: border-box;
   transition:
     transform 180ms ease,
@@ -235,12 +249,12 @@
   transform: scale(1.1);
 }
 .sr-marker-selected {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-color: var(--sr-lime);
-  background: rgba(16, 20, 19, 0.84);
-  color: var(--sr-lime);
-  box-shadow: 0 0 0 4px rgba(212, 245, 106, 0.22);
+  background: var(--sr-lime);
+  color: #0a0b0a;
+  box-shadow: 0 0 0 5px rgba(212, 245, 106, 0.22);
 }
 .sr-marker-selected::before {
   display: none;
@@ -254,10 +268,10 @@
   width: 42px;
   height: 42px;
   place-items: center;
-  border: 1px solid rgba(212, 245, 106, 0.45);
+  border: 1.5px solid rgba(212, 245, 106, 0.55);
   border-radius: 50%;
-  background: rgba(20, 20, 20, 0.94);
-  box-shadow: 0 0 0 5px rgba(212, 245, 106, 0.12);
+  background: rgba(16, 18, 16, 0.94);
+  box-shadow: 0 0 0 5px rgba(212, 245, 106, 0.14);
   color: var(--sr-lime);
   font-size: 13px;
   font-weight: 700;
@@ -268,11 +282,11 @@
   left: 50%;
   transform: translateX(-50%);
   white-space: nowrap;
-  border: 1px solid rgba(212, 245, 106, 0.35);
+  border: 1px solid rgba(212, 245, 106, 0.4);
   border-radius: 999px;
-  background: rgba(15, 18, 18, 0.9);
+  background: rgba(14, 16, 14, 0.94);
   color: var(--sr-lime);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
   font-size: 10px;
   font-weight: 700;
   padding: 2px 8px;

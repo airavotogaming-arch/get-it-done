@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { STRINGS, fmt, type Lang, type Strings } from "./i18n";
+import { STRINGS, fmt, fmtInrCompact, type Lang, type Strings } from "./i18n";
 import type { SolarResearchResult, SolarSizingResult } from "./ai";
 import {
   BUILDINGS,
@@ -319,89 +319,101 @@ export function SolarProvider({ children }: { children: ReactNode }) {
         doc.setTextColor(235, 240, 238);
       };
 
-      let y = 20;
-      const line = (text: string, size = 11, gap = 7) => {
-        doc.setFontSize(size);
-        doc.text(ascii(text), 16, y);
-        y += gap;
-      };
       const targetBuildings = buildingIds?.length
         ? buildings.filter((b) => buildingIds.includes(b.id))
         : buildings.filter((b) => analyzed.has(b.id) || b.id === selectedId);
 
-      const sumMwh =
-        targetBuildings.reduce((s, b) => s + calc(b, inputsFor(b), cfg).yearlyKwh, 0) / 1000;
+      const calcForPdf = (b: Building) =>
+        calc(b, inputsFor(b), cfg, researchMap[b.id]?.calibration ?? undefined);
 
-      if (targetBuildings.length === 1) {
-        const b = targetBuildings[0];
-        if (!b) return;
-        const r = calc(b, inputsFor(b), cfg);
-        paintDarkPage();
-        doc.setTextColor(190, 242, 100);
-        doc.setFontSize(18);
-        doc.text("SunRoof Thane - Rooftop Solar Report", 14, 18);
-        doc.setTextColor(235, 240, 238);
-        doc.setFontSize(13);
-        doc.text(ascii(b.name), 14, 28);
-        doc.setFontSize(9);
-        doc.text(
-          ascii(`${b.address} - ${b.osmId ? `OSM #${b.osmId}` : "OpenStreetMap roof geometry"}`),
-          14,
-          35,
-        );
+      const moneyText = (amount: number) =>
+        lang === "mr" ? fmtInrCompact(amount, "mr") : `Rs ${fmt(amount)}`;
 
-        let drewImage = false;
+      const orientationLabel = (orient?: string) =>
+        orient === "east-west" ? t.eastWest : orient === "north" ? t.north : t.south;
+
+      const confidenceLabel = (c: "High" | "Medium" | "Low") =>
+        c === "High" ? t.confidenceHigh : c === "Medium" ? t.confidenceMedium : t.confidenceLow;
+
+      const buildSingleRows = (b: Building, r: ReturnType<typeof calc>) => {
+        const bInp = inputsFor(b);
+        return [
+          t.pdfRoofSummary
+            .replace("{total}", fmt(r.totalRoofArea, 1))
+            .replace("{pct}", String(r.usablePercent))
+            .replace("{usable}", fmt(r.usableArea, 1)),
+          t.pdfSystemSummary
+            .replace("{kw}", fmt(r.systemKw, 1))
+            .replace("{panels}", String(r.panels))
+            .replace("{watt}", String(r.panelWatt)),
+          t.pdfSavingsSummary
+            .replace("{monthly}", moneyText(r.monthlySavings))
+            .replace("{remaining}", moneyText(r.remainingMonthlyBill))
+            .replace("{annual}", moneyText(r.annualSavings)),
+          t.pdfGenerationSummary
+            .replace("{kwh}", fmt(r.yearlyKwh))
+            .replace("{net}", moneyText(r.netCost))
+            .replace("{subsidy}", moneyText(r.subsidy)),
+          t.pdfPaybackSummary
+            .replace("{years}", fmt(r.payback, 1))
+            .replace("{load}", String(r.estimatedSanctionedLoadKw)),
+          t.pdfOrientationSummary
+            .replace("{orient}", orientationLabel(bInp.orientation))
+            .replace("{tilt}", String(bInp.roofTilt ?? 20))
+            .replace("{conf}", confidenceLabel(r.confidence)),
+        ];
+      };
+
+      const fetchSatImageDataUrl = async (b: Building): Promise<string | null> => {
         const key = import.meta.env["VITE_GOOGLE_MAPS_API_KEY"] ?? "";
-        if (key) {
-          const imageUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${b.lat},${b.lng}&zoom=19&size=900x300&maptype=satellite&key=${key}`;
-          try {
-            const response = await fetch(imageUrl);
-            if (response.ok) {
-              const blob = await response.blob();
-              const data = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => resolve(String(reader.result));
-                reader.onerror = reject;
-                reader.readAsDataURL(blob);
-              });
-              doc.addImage(data, "JPEG", 14, 42, 182, 61);
-              drewImage = true;
-            }
-          } catch {
-            // Fall through to clean vector footprint diagram
+        if (!key) return null;
+        const imageUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${b.lat},${b.lng}&zoom=19&size=900x300&maptype=satellite&key=${key}`;
+        try {
+          const response = await fetch(imageUrl);
+          if (!response.ok) return null;
+          const blob = await response.blob();
+          return await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+        } catch {
+          return null;
+        }
+      };
+
+      const drawVectorFootprint = (b: Building, r: ReturnType<typeof calc>) => {
+        doc.setFillColor(18, 24, 26);
+        doc.setDrawColor(70, 88, 72);
+        doc.rect(14, 42, 182, 61, "FD");
+        const outline = footprintPolygon(b);
+        if (outline.length >= 3) {
+          const lats = outline.map((p) => p[0]);
+          const lngs = outline.map((p) => p[1]);
+          const minLat = Math.min(...lats);
+          const maxLat = Math.max(...lats);
+          const minLng = Math.min(...lngs);
+          const maxLng = Math.max(...lngs);
+          const span = Math.max(1e-6, maxLat - minLat, maxLng - minLng);
+          const cx = 105;
+          const cy = 72.5;
+          const scale = 46 / span;
+          const midLat = (minLat + maxLat) / 2;
+          const midLng = (minLng + maxLng) / 2;
+          doc.setDrawColor(190, 242, 100);
+          doc.setLineWidth(0.7);
+          const pts = outline.map(([lat, lng]) => [
+            cx + (lng - midLng) * scale,
+            cy - (lat - midLat) * scale,
+          ]);
+          for (let i = 0; i < pts.length; i++) {
+            const p1 = pts[i]!;
+            const p2 = pts[(i + 1) % pts.length]!;
+            doc.line(p1[0]!, p1[1]!, p2[0]!, p2[1]!);
           }
         }
-        if (!drewImage) {
-          doc.setFillColor(18, 24, 26);
-          doc.setDrawColor(70, 88, 72);
-          doc.rect(14, 42, 182, 61, "FD");
-          const outline = footprintPolygon(b);
-          if (outline.length >= 3) {
-            const lats = outline.map((p) => p[0]);
-            const lngs = outline.map((p) => p[1]);
-            const minLat = Math.min(...lats);
-            const maxLat = Math.max(...lats);
-            const minLng = Math.min(...lngs);
-            const maxLng = Math.max(...lngs);
-            const span = Math.max(1e-6, maxLat - minLat, maxLng - minLng);
-            const cx = 105;
-            const cy = 72.5;
-            const scale = 46 / span;
-            const midLat = (minLat + maxLat) / 2;
-            const midLng = (minLng + maxLng) / 2;
-            doc.setDrawColor(190, 242, 100);
-            doc.setFillColor(42, 60, 32);
-            doc.setLineWidth(0.7);
-            const pts = outline.map(([lat, lng]) => [
-              cx + (lng - midLng) * scale,
-              cy - (lat - midLat) * scale,
-            ]);
-            for (let i = 0; i < pts.length; i++) {
-              const p1 = pts[i]!;
-              const p2 = pts[(i + 1) % pts.length]!;
-              doc.line(p1[0]!, p1[1]!, p2[0]!, p2[1]!);
-            }
-          }
+        if (lang !== "mr") {
           doc.setFontSize(8);
           doc.setTextColor(170, 185, 180);
           doc.text(
@@ -412,50 +424,202 @@ export function SolarProvider({ children }: { children: ReactNode }) {
             98,
           );
         }
+      };
+
+      // Rasterize crisp Devanagari / Unicode text blocks onto a transparent/dark Canvas when Marathi is active
+      // because jsPDF's built-in Type1 Helvetica font only encodes WinAnsi ASCII characters.
+      const renderUnicodePdfLines = (
+        lines: Array<{ text: string; size?: number; color?: string; bold?: boolean }>,
+        startXmm: number,
+        startYmm: number,
+        widthMm = 182,
+      ) => {
+        const pxPerMm = 6;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(widthMm * pxPerMm);
+        const lineHeights = lines.map((l) => Math.round((l.size ?? 10) * 1.45 * 2.2));
+        const totalPx = lineHeights.reduce((a, b) => a + b, 0) + 16;
+        canvas.height = Math.max(40, totalPx);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        ctx.fillStyle = "#0d1112";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        let curY = 12;
+        for (let i = 0; i < lines.length; i++) {
+          const item = lines[i]!;
+          const pxSize = Math.round((item.size ?? 10) * 2.35);
+          ctx.font = `${item.bold ? "700" : "400"} ${pxSize}px "Noto Sans Devanagari", system-ui, sans-serif`;
+          ctx.fillStyle = item.color ?? "#ebf0ee";
+          ctx.textBaseline = "top";
+          ctx.fillText(item.text, 0, curY, canvas.width - 4);
+          curY += lineHeights[i]!;
+        }
+        const heightMm = canvas.height / pxPerMm;
+        doc.addImage(canvas.toDataURL("image/png"), "PNG", startXmm, startYmm, widthMm, heightMm);
+      };
+
+      const sumMwh = targetBuildings.reduce((s, b) => s + calcForPdf(b).yearlyKwh, 0) / 1000;
+
+      if (targetBuildings.length === 1) {
+        const b = targetBuildings[0];
+        if (!b) return;
+        const r = calcForPdf(b);
+        paintDarkPage();
+
+        if (lang === "mr") {
+          renderUnicodePdfLines(
+            [
+              { text: t.pdfReportTitle, size: 17, color: "#bef264", bold: true },
+              {
+                text: `${b.name} (${b.localityMr})`,
+                size: 12,
+                color: "#ebf0ee",
+                bold: true,
+              },
+              {
+                text: `${b.address}${b.osmId ? ` · OSM #${b.osmId}` : ""}`,
+                size: 9,
+                color: "#aab9b4",
+              },
+            ],
+            14,
+            10,
+          );
+          const satUrl = await fetchSatImageDataUrl(b);
+          if (satUrl) {
+            doc.addImage(satUrl, "JPEG", 14, 42, 182, 61);
+          } else {
+            drawVectorFootprint(b, r);
+          }
+          const rows = buildSingleRows(b, r);
+          renderUnicodePdfLines(
+            [
+              ...rows.map((text) => ({ text, size: 10.5, color: "#ebf0ee" })),
+              {
+                text: t.pdfAssumptionsLine
+                  .replace("{irradiance}", fmt(r.effectiveIrradiance))
+                  .replace("{pr}", r.effectivePr.toFixed(2))
+                  .replace("{grid}", String(cfg.gridFactor)),
+                size: 9,
+                color: "#aab9b4",
+              },
+              { text: t.pdfRefLine, size: 9, color: "#aab9b4" },
+              { text: t.pdfDisclaimer, size: 8.5, color: "#aab9b4" },
+            ],
+            14,
+            112,
+          );
+          doc.save(`sunroof-thane-${b.id}-report-mr.pdf`);
+          return;
+        }
+
+        doc.setTextColor(190, 242, 100);
+        doc.setFontSize(18);
+        doc.text(ascii(t.pdfReportTitle), 14, 18);
+        doc.setTextColor(235, 240, 238);
+        doc.setFontSize(13);
+        doc.text(ascii(b.name), 14, 28);
+        doc.setFontSize(9);
+        doc.text(ascii(`${b.address} - ${b.osmId ? `OSM #${b.osmId}` : t.osmSourceTag}`), 14, 35);
+
+        const satUrl = await fetchSatImageDataUrl(b);
+        if (satUrl) {
+          doc.addImage(satUrl, "JPEG", 14, 42, 182, 61);
+        } else {
+          drawVectorFootprint(b, r);
+        }
 
         doc.setTextColor(235, 240, 238);
         doc.setFontSize(10);
-        const rows = [
-          `Roof area: ${fmt(r.totalRoofArea, 1)} m2  -  Usable (${r.usablePercent}%): ${fmt(r.usableArea, 1)} m2`,
-          `System: ${fmt(r.systemKw, 1)} kW  -  Panels: ${r.panels} x ${r.panelWatt} W`,
-          `Yearly generation: ${fmt(r.yearlyKwh)} kWh  -  Annual savings: Rs ${fmt(r.annualSavings)}`,
-          `Net cost: Rs ${fmt(r.netCost)}  -  Subsidy (DCR ${r.dcrRequired ? "Req" : "N/A"}): Rs ${fmt(r.subsidy)}`,
-          `Payback: ${fmt(r.payback, 1)} years  -  Est. MSEDCL load: ${r.estimatedSanctionedLoadKw} kW`,
-          `Orientation: ${inputsFor(b).orientation ?? "south"}  -  Tilt: ${inputsFor(b).roofTilt ?? 20} deg  -  Confidence: ${r.confidence}`,
-        ];
+        const rows = buildSingleRows(b, r);
         rows.forEach((text, index) => doc.text(ascii(text), 14, 116 + index * 9));
         doc.setFontSize(9);
         doc.setTextColor(170, 185, 180);
         doc.text(
           ascii(
-            `Assumptions: ${cfg.peakSunHours} peak-sun-hours/day, PR ${r.effectivePr.toFixed(2)}, ${cfg.gridFactor} kg CO2/kWh.`,
+            t.pdfAssumptionsLine
+              .replace("{irradiance}", fmt(r.effectiveIrradiance))
+              .replace("{pr}", r.effectivePr.toFixed(2))
+              .replace("{grid}", String(cfg.gridFactor)),
           ),
           14,
           176,
         );
-        doc.text("Thane reference comparison: 5,600 kWh/year average roof.", 14, 184);
-        doc.text(
-          "Estimates only, site survey required. Verify subsidy, MSEDCL sanctioned load, tariff, and roof structure before installation.",
-          14,
-          194,
-          { maxWidth: 180 },
-        );
+        doc.text(ascii(t.pdfRefLine), 14, 184);
+        doc.text(ascii(t.pdfDisclaimer), 14, 194, { maxWidth: 180 });
         doc.save(`sunroof-thane-${b.id}-report.pdf`);
         return;
       }
 
       paintDarkPage();
+      if (lang === "mr") {
+        const blocks: Array<{ text: string; size?: number; color?: string; bold?: boolean }> = [
+          { text: t.pdfReportTitle, size: 17, color: "#bef264", bold: true },
+          {
+            text: t.pdfSelectedTotal
+              .replace("{mwh}", fmt(sumMwh, 1))
+              .replace("{count}", String(targetBuildings.length)),
+            size: 11,
+            color: "#ebf0ee",
+          },
+        ];
+        targetBuildings.slice(0, 6).forEach((b) => {
+          const r = calcForPdf(b);
+          blocks.push(
+            {
+              text: `${b.name} (${b.localityMr})`,
+              size: 12,
+              color: "#bef264",
+              bold: true,
+            },
+            {
+              text: `${t.suitability}: ${b.suitability}% · ${t.usableArea}: ${fmt(r.usableArea)} m² · ${t.systemSize}: ${fmt(r.systemKw, 1)} kW (${r.panels} ${t.panels})`,
+              size: 9.5,
+              color: "#ebf0ee",
+            },
+            {
+              text: t.pdfSavingsSummary
+                .replace("{monthly}", moneyText(r.monthlySavings))
+                .replace("{remaining}", moneyText(r.remainingMonthlyBill))
+                .replace("{annual}", moneyText(r.annualSavings)),
+              size: 9.5,
+              color: "#ebf0ee",
+            },
+            {
+              text: t.pdfGenerationSummary
+                .replace("{kwh}", fmt(r.yearlyKwh))
+                .replace("{net}", moneyText(r.netCost))
+                .replace("{subsidy}", moneyText(r.subsidy)),
+              size: 9.5,
+              color: "#ebf0ee",
+            },
+          );
+        });
+        blocks.push({ text: t.pdfDisclaimer, size: 8.5, color: "#aab9b4" });
+        renderUnicodePdfLines(blocks, 14, 14);
+        doc.save("sunroof-thane-report-mr.pdf");
+        return;
+      }
+
+      let y = 20;
+      const line = (text: string, size = 11, gap = 7) => {
+        doc.setFontSize(size);
+        doc.text(ascii(text), 16, y);
+        y += gap;
+      };
       doc.setTextColor(190, 242, 100);
-      line("SunRoof Thane - Rooftop Solar Report", 18, 10);
+      line(t.pdfReportTitle, 18, 10);
       doc.setTextColor(235, 240, 238);
       line(
-        `Selected total: ${fmt(sumMwh, 1)} MWh/year (${targetBuildings.length} properties)`,
+        t.pdfSelectedTotal
+          .replace("{mwh}", fmt(sumMwh, 1))
+          .replace("{count}", String(targetBuildings.length)),
         11,
         12,
       );
       targetBuildings.forEach((b) => {
-        const r = calc(b, inputsFor(b), cfg);
-        if (y > 235) {
+        const r = calcForPdf(b);
+        if (y > 230) {
           doc.addPage();
           paintDarkPage();
           y = 20;
@@ -465,30 +629,34 @@ export function SolarProvider({ children }: { children: ReactNode }) {
         doc.setTextColor(175, 185, 182);
         line(b.address, 9, 6);
         doc.setTextColor(235, 240, 238);
-        line(`Roof suitability: ${b.suitability}%   Usable roof area: ${fmt(r.usableArea)} m2`);
-        line(`System size: ${fmt(r.systemKw, 1)} kW   Panels: ${r.panels}`);
         line(
-          `Yearly generation: ${fmt(r.yearlyKwh)} kWh   Sanctioned load: ~${r.estimatedSanctionedLoadKw} kW`,
+          `${t.suitability}: ${b.suitability}%   ${t.usableArea}: ${fmt(r.usableArea)} m2   ${t.systemSize}: ${fmt(r.systemKw, 1)} kW (${r.panels})`,
         );
-        line(`Annual savings: Rs ${fmt(r.annualSavings)}   Payback: ${fmt(r.payback, 1)} years`);
-        line(`Net cost: Rs ${fmt(r.netCost)} (subsidy Rs ${fmt(r.subsidy)})`);
-        line(`CO2 avoided: ${fmt(r.co2)} kg/year   Trees equivalent: ${fmt(r.trees)}`, 11, 12);
+        line(
+          t.pdfSavingsSummary
+            .replace("{monthly}", moneyText(r.monthlySavings))
+            .replace("{remaining}", moneyText(r.remainingMonthlyBill))
+            .replace("{annual}", moneyText(r.annualSavings)),
+        );
+        line(
+          `${t.yearlyGeneration}: ${fmt(r.yearlyKwh)} kWh   ${t.payback}: ${fmt(r.payback, 1)} ${t.years}`,
+        );
+        line(`${t.netCost}: ${moneyText(r.netCost)} (${t.subsidy}: ${moneyText(r.subsidy)})`);
+        line(`${t.co2}: ${fmt(r.co2)} ${t.kgYear}   ${t.trees}: ${fmt(r.trees)}`, 11, 12);
       });
       doc.setTextColor(170, 185, 180);
       line(
-        `Assumptions: ${cfg.irradianceKwhPerKw} kWh/kW/year, coastal Thane PR ${cfg.performanceRatio},`,
+        t.pdfAssumptionsLine
+          .replace("{irradiance}", fmt(cfg.irradianceKwhPerKw))
+          .replace("{pr}", String(cfg.performanceRatio))
+          .replace("{grid}", String(cfg.gridFactor)),
         9,
-        5,
+        6,
       );
-      line(
-        `grid factor ${cfg.gridFactor} kg CO2/kWh. Verify against latest official values.`,
-        9,
-        8,
-      );
-      line("Estimates based on OpenStreetMap roof geometry. A site survey is needed.", 10);
+      line(t.pdfDisclaimer, 9, 7);
       doc.save("sunroof-thane-report.pdf");
     },
-    [buildings, analyzed, selectedId, inputsFor, cfg],
+    [buildings, analyzed, selectedId, inputsFor, cfg, researchMap, lang, t],
   );
 
   const downloadCsv = useCallback(
