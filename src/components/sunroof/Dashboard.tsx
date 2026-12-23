@@ -802,6 +802,7 @@ function DashboardContent() {
             result={res}
             panelFit={panelFit}
             variant="full"
+            onSelectPlace={focusBuilding}
             initialPrompt={pendingAdvisorPrompt}
             onInitialPromptConsumed={() => setPendingAdvisorPrompt(null)}
           />

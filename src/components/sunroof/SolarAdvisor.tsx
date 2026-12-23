@@ -10,7 +10,6 @@ import {
   Landmark,
   LayoutGrid,
   Loader2,
-  Plus,
   RotateCcw,
   Send,
   SlidersHorizontal,
@@ -31,11 +30,21 @@ import type { Building, Inputs, Result, RoofPanelFit } from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
 import { AiThinkingWave } from "./LoadingHud";
+import { ChatTools, AttachmentPreviews } from "./ChatTools";
+import { ChatEstimateCards } from "./ChatEstimateCards";
+import {
+  requestedSolarCards,
+  validChatFile,
+  type ChatAttachment,
+  type SolarChatCard,
+} from "@/lib/chat-tools";
 
 interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
+  attachments?: ChatAttachment[];
+  estimate?: { cards: SolarChatCard[]; building: Building; result: Result };
 }
 
 interface SolarAdvisorProps {
@@ -51,6 +60,7 @@ interface SolarAdvisorProps {
   initialPrompt?: string | null | undefined;
   onInitialPromptConsumed?: (() => void) | undefined;
   className?: string | undefined;
+  onSelectPlace?: ((building: Building) => void) | undefined;
 }
 
 export function SolarAdvisor({
@@ -66,6 +76,7 @@ export function SolarAdvisor({
   initialPrompt,
   onInitialPromptConsumed,
   className,
+  onSelectPlace,
 }: SolarAdvisorProps) {
   const isFull = variant === "full";
   const { lang, t, researchMap, saveResearch } = useSolar();
@@ -75,6 +86,34 @@ export function SolarAdvisor({
   const [auditing, setAuditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const fileUrls = useRef(new Set<string>());
+  useEffect(
+    () => () => {
+      fileUrls.current.forEach((url) => URL.revokeObjectURL(url));
+      fileUrls.current.clear();
+    },
+    [],
+  );
+  const clearFiles = () => {
+    fileUrls.current.forEach((url) => URL.revokeObjectURL(url));
+    fileUrls.current.clear();
+    setAttachments([]);
+  };
+  const addFiles = (files: FileList) => {
+    const incoming = Array.from(files);
+    if (incoming.length + attachments.length > 3 || incoming.some((file) => !validChatFile(file))) {
+      setError(t.aiFileLimit);
+      return;
+    }
+    const previews = incoming.map((file) => {
+      const url = URL.createObjectURL(file);
+      fileUrls.current.add(url);
+      return { id: crypto.randomUUID(), name: file.name, type: file.type, url };
+    });
+    setAttachments((prev) => [...prev, ...previews]);
+    setError(null);
+  };
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -124,6 +163,7 @@ export function SolarAdvisor({
   useEffect(() => {
     abortRef.current?.abort();
     setMessages([]);
+    clearFiles();
     setError(null);
     setStreaming(false);
   }, [building?.id]);
@@ -202,12 +242,13 @@ export function SolarAdvisor({
 
   const sendQuestion = async (rawQuestion: string) => {
     const q = rawQuestion.trim();
-    if (q.length < 2 || streaming) return;
+    if (streaming || (q.length < 2 && attachments.length === 0)) return;
 
     const userMsg: Message = {
       id: `u-${Date.now()}`,
       role: "user",
       content: q,
+      attachments,
     };
     const assistantId = `a-${Date.now() + 1}`;
     const nextHistory = messages
@@ -218,7 +259,20 @@ export function SolarAdvisor({
         content: m.content,
       }));
 
-    setMessages((prev) => [...prev, userMsg, { id: assistantId, role: "assistant", content: "" }]);
+    const cards = requestedSolarCards(q);
+    const estimate = cards.length && building && result ? { cards, building, result } : undefined;
+    setAttachments([]);
+    if (q.length < 2) {
+      setMessages((prev) => [...prev, userMsg]);
+      setDraft("");
+      setError(null);
+      return;
+    }
+    setMessages((prev) => [
+      ...prev,
+      userMsg,
+      { id: assistantId, role: "assistant", content: "", ...(estimate ? { estimate } : {}) },
+    ]);
     setDraft("");
     setError(null);
     setStreaming(true);
@@ -246,7 +300,9 @@ export function SolarAdvisor({
       if ((err as Error).name === "AbortError") return;
       const msg = err instanceof Error ? err.message : "";
       setError(msg.includes("AI_NOT_CONFIGURED") ? t.aiNotConfigured : t.aiError);
-      setMessages((prev) => prev.filter((m) => !(m.id === assistantId && !m.content)));
+      setMessages((prev) =>
+        prev.filter((m) => !(m.id === assistantId && !m.content && !m.estimate)),
+      );
     } finally {
       setStreaming(false);
     }
@@ -577,15 +633,22 @@ export function SolarAdvisor({
                   className="ml-auto max-w-[85%] rounded-2xl rounded-tr-sm border border-white/[0.08] bg-[#1a1d1a] px-4 py-2.5 text-[13px] leading-relaxed text-neutral-100"
                 >
                   <SafeMessageText text={m.content} />
+                  {m.attachments && m.attachments.length > 0 && (
+                    <div className="mt-2 space-y-2">
+                      <AttachmentPreviews files={m.attachments} t={t} />
+                      <p className="text-[10px] text-muted-foreground">{t.aiPreviewOnly}</p>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div key={m.id} className="max-w-[92%] space-y-1.5">
+                <div key={m.id} className="w-full max-w-[92%] space-y-1.5">
+                  {m.estimate && <ChatEstimateCards {...m.estimate} t={t} />}
                   <div className="rounded-2xl rounded-tl-sm border border-white/[0.07] bg-[#141614] px-4 py-3 text-[13px] leading-relaxed text-neutral-200">
                     {m.content ? (
                       <SafeMessageText text={m.content} />
-                    ) : (
+                    ) : streaming ? (
                       <AiThinkingWave label={t.aiThinking} />
-                    )}
+                    ) : null}
                   </div>
                   {m.content && (
                     <div className="flex items-center gap-2 pl-1">
@@ -620,6 +683,8 @@ export function SolarAdvisor({
                     : "mr-3 border border-border bg-background/60 text-foreground",
                 )}
               >
+                {m.estimate && <ChatEstimateCards {...m.estimate} t={t} />}
+                {m.attachments && <AttachmentPreviews files={m.attachments} t={t} />}
                 {m.content ? (
                   <SafeMessageText text={m.content} />
                 ) : (
@@ -651,6 +716,23 @@ export function SolarAdvisor({
             }}
             className="rounded-2xl border border-white/[0.1] bg-[#141614] p-3 transition-colors focus-within:border-[#d4f56a]/55"
           >
+            {attachments.length > 0 && (
+              <div className="mb-3 space-y-2">
+                <AttachmentPreviews
+                  files={attachments}
+                  t={t}
+                  onRemove={(id) => {
+                    const file = attachments.find((item) => item.id === id);
+                    if (file) {
+                      URL.revokeObjectURL(file.url);
+                      fileUrls.current.delete(file.url);
+                    }
+                    setAttachments((prev) => prev.filter((file) => file.id !== id));
+                  }}
+                />
+                <p className="text-[10px] text-muted-foreground">{t.aiPreviewOnly}</p>
+              </div>
+            )}
             <input
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -661,19 +743,19 @@ export function SolarAdvisor({
             />
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
+                <ChatTools
+                  t={t}
+                  disabled={streaming}
+                  onFiles={addFiles}
+                  onSelectPlace={onSelectPlace}
+                  onReset={() => {
                     abortRef.current?.abort();
                     setMessages([]);
+                    clearFiles();
                     setError(null);
+                    setStreaming(false);
                   }}
-                  title={t.aiChipNewChat}
-                  aria-label={t.aiChipNewChat}
-                  className="grid size-8 place-items-center rounded-full border border-white/[0.1] bg-white/[0.04] text-neutral-300 transition-colors hover:border-[#d4f56a]/45 hover:text-[#d4f56a]"
-                >
-                  <Plus className="size-3.5" />
-                </button>
+                />
                 {building && result && (
                   <button
                     type="button"
@@ -694,7 +776,7 @@ export function SolarAdvisor({
 
               <button
                 type="submit"
-                disabled={streaming || draft.trim().length < 2}
+                disabled={streaming || (draft.trim().length < 2 && attachments.length === 0)}
                 aria-label={t.aiSend}
                 title={t.aiSend}
                 className="grid size-8 shrink-0 place-items-center rounded-full bg-[#d4f56a] text-[#0a0b0a] transition-colors hover:bg-[#bef264] disabled:bg-white/[0.08] disabled:text-neutral-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#d4f56a]"
@@ -707,6 +789,21 @@ export function SolarAdvisor({
               </button>
             </div>
           </form>
+          {building && result && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {[t.aiShowSavings, t.aiShowRoof, t.aiShowPanels].map((prompt) => (
+                <button
+                  type="button"
+                  key={prompt}
+                  disabled={streaming}
+                  onClick={() => void sendQuestion(prompt)}
+                  className="rounded-full border border-border px-2 py-1 text-[10px] text-muted-foreground hover:text-primary disabled:opacity-50"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          )}
           <p className="mt-2 text-center text-[11px] leading-tight text-neutral-500">
             {t.aiDisclaimer}
           </p>
@@ -730,7 +827,7 @@ export function SolarAdvisor({
           <Button
             type="submit"
             size="sm"
-            disabled={streaming || draft.trim().length < 2}
+            disabled={streaming || (draft.trim().length < 2 && attachments.length === 0)}
             aria-label={t.aiSend}
             className="h-9 shrink-0 rounded-xl px-3"
           >
