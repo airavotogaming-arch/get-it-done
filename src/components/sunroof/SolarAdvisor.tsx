@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
+  Camera,
   Check,
   CheckCircle2,
   CloudRain,
   Copy,
+  Download,
   IndianRupee,
   Landmark,
   LayoutGrid,
   Loader2,
+  MapPin,
   RotateCcw,
   Send,
   SlidersHorizontal,
@@ -21,13 +24,25 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   analyzeChatAttachments,
+  fetchRooftopSnapshot,
   fetchSolarResearch,
+  renderRooftopSnapshotWithOverlay,
   streamSolarAdvisor,
+  type AdvisorAction,
+  type AdvisorPlaceMatch,
+  type RooftopSnapshotCard,
   type SolarAdvisorContext,
   type SolarResearchResult,
 } from "@/lib/ai";
 import { fmt } from "@/lib/i18n";
-import type { Building, Inputs, Result, RoofPanelFit } from "@/lib/solar";
+import { lookupOsmBuildingAtPoint } from "@/lib/osm";
+import {
+  createPinnedThaneBuilding,
+  type Building,
+  type Inputs,
+  type Result,
+  type RoofPanelFit,
+} from "@/lib/solar";
 import { useSolar } from "@/lib/solar-context";
 import { cn } from "@/lib/utils";
 import { AiThinkingWave } from "./LoadingHud";
@@ -56,7 +71,19 @@ interface Message {
   extractedUnitsKwh?: number | null;
   extractedLoadKw?: number | null;
   appliedBill?: boolean;
+  places?: AdvisorPlaceMatch[];
+  snapshot?: RooftopSnapshotCard;
+  capturingSnapshot?: boolean;
+  actionBadges?: string[];
 }
+
+export type AiMapControlCommand =
+  | { type: "focus_active_roof" }
+  | { type: "zoom_in" }
+  | { type: "zoom_out" }
+  | { type: "auto_mark_roof" }
+  | { type: "set_3d"; enabled: boolean }
+  | { type: "set_map_type"; mapType: "satellite" | "hybrid" | "roadmap" };
 
 interface SolarAdvisorProps {
   building: Building | null;
@@ -72,6 +99,7 @@ interface SolarAdvisorProps {
   onInitialPromptConsumed?: (() => void) | undefined;
   className?: string | undefined;
   onSelectPlace?: ((building: Building) => void) | undefined;
+  onMapControl?: ((cmd: AiMapControlCommand) => void) | undefined;
 }
 
 export function SolarAdvisor({
@@ -88,13 +116,15 @@ export function SolarAdvisor({
   onInitialPromptConsumed,
   className,
   onSelectPlace,
+  onMapControl,
 }: SolarAdvisorProps) {
   const isFull = variant === "full";
-  const { lang, t, researchMap, saveResearch, patchInputs } = useSolar();
+  const { lang, t, researchMap, saveResearch, patchInputs, addBuildings } = useSolar();
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [auditing, setAuditing] = useState(false);
+  const [jumpingPlaceId, setJumpingPlaceId] = useState<string | null>(null);
   const [botSpotlightOpen, setBotSpotlightOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -343,6 +373,12 @@ export function SolarAdvisor({
             );
           },
           controller.signal,
+          (places) => {
+            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, places } : m)));
+          },
+          (actions) => {
+            void runAdvisorActions(assistantId, actions, controller.signal);
+          },
         );
       }
     } catch (err) {
@@ -350,10 +386,170 @@ export function SolarAdvisor({
       const msg = err instanceof Error ? err.message : "";
       setError(msg.includes("AI_NOT_CONFIGURED") ? t.aiNotConfigured : t.aiError);
       setMessages((prev) =>
-        prev.filter((m) => !(m.id === assistantId && !m.content && !m.estimate)),
+        prev.filter((m) => !(m.id === assistantId && !m.content && !m.estimate && !m.snapshot)),
       );
     } finally {
       setStreaming(false);
+    }
+  };
+
+  const resolvePlaceToBuilding = async (place: AdvisorPlaceMatch): Promise<Building> => {
+    try {
+      const snapped = await lookupOsmBuildingAtPoint({
+        data: {
+          lat: place.lat,
+          lng: place.lng,
+          preferredName: place.name,
+          preferredAddress: place.address,
+        },
+      });
+      return snapped
+        ? {
+            ...snapped,
+            name:
+              snapped.name.startsWith("Solar Roof #") || snapped.name.startsWith("Thane Roof #")
+                ? place.name
+                : snapped.name,
+            address: place.address || snapped.address,
+          }
+        : createPinnedThaneBuilding({
+            lat: place.lat,
+            lng: place.lng,
+            name: place.name,
+            address: place.address,
+            type: place.type,
+          });
+    } catch {
+      return createPinnedThaneBuilding({
+        lat: place.lat,
+        lng: place.lng,
+        name: place.name,
+        address: place.address,
+        type: place.type,
+      });
+    }
+  };
+
+  const captureSnapshotIntoMessage = async (
+    assistantId: string,
+    target: Building | null,
+    targetKw?: number,
+    signal?: AbortSignal,
+  ) => {
+    if (!target) {
+      setError(t.aiSnapshotNoRoof);
+      return;
+    }
+    setMessages((prev) =>
+      prev.map((m) => (m.id === assistantId ? { ...m, capturingSnapshot: true } : m)),
+    );
+    try {
+      const zoom = target.footprint < 500 ? 20 : 19;
+      const raw = await fetchRooftopSnapshot({ lat: target.lat, lng: target.lng, zoom }, signal);
+      const card = await renderRooftopSnapshotWithOverlay(raw, {
+        buildingName: target.name,
+        subtitle: lang === "mr" ? target.localityMr : target.locality,
+        polygon: target.polygon,
+        footprintM2: target.footprint,
+        systemKw: targetKw,
+      });
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === assistantId ? { ...m, snapshot: card, capturingSnapshot: false } : m,
+        ),
+      );
+    } catch {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === assistantId ? { ...m, capturingSnapshot: false } : m)),
+      );
+      setError(t.aiSnapshotFailed);
+    }
+  };
+
+  const runAdvisorActions = async (
+    assistantId: string,
+    actions: AdvisorAction[],
+    signal?: AbortSignal,
+  ) => {
+    const badges: string[] = [];
+    let resolvedTarget: Building | null = building;
+    let shouldCapture = false;
+
+    for (const action of actions) {
+      if (action.type === "fly_to_place") {
+        const resolved = await resolvePlaceToBuilding(action.place);
+        addBuildings([resolved]);
+        onSelectPlace?.(resolved);
+        resolvedTarget = resolved;
+        badges.push(t.aiActionMoved.replace("{name}", resolved.name));
+      } else if (action.type === "focus_active_roof") {
+        onMapControl?.({ type: "focus_active_roof" });
+        if (building) {
+          badges.push(t.aiActionZoomed.replace("{name}", building.name));
+        }
+      } else if (action.type === "zoom_in" || action.type === "zoom_out") {
+        onMapControl?.({ type: action.type });
+      } else if (action.type === "auto_mark_roof") {
+        onMapControl?.({ type: "auto_mark_roof" });
+        badges.push(t.aiActionAutoMark);
+      } else if (action.type === "set_3d") {
+        onMapControl?.({ type: "set_3d", enabled: action.enabled });
+        badges.push(t.aiActionViewChanged.replace("{view}", action.enabled ? "3D" : "2D"));
+      } else if (action.type === "set_map_type") {
+        onMapControl?.({ type: "set_map_type", mapType: action.mapType });
+        badges.push(t.aiActionViewChanged.replace("{view}", action.mapType));
+      } else if (action.type === "capture_snapshot") {
+        shouldCapture = true;
+      }
+    }
+
+    if (badges.length > 0) {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === assistantId ? { ...m, actionBadges: badges } : m)),
+      );
+    }
+
+    if (shouldCapture) {
+      await captureSnapshotIntoMessage(
+        assistantId,
+        resolvedTarget,
+        resolvedTarget?.id === building?.id ? result?.systemKw : undefined,
+        signal,
+      );
+    }
+  };
+
+  const handleManualSnapshot = async () => {
+    if (streaming) return;
+    if (!building) {
+      setError(t.aiSnapshotNoRoof);
+      return;
+    }
+    setError(null);
+    const assistantId = `a-${Date.now()}`;
+    onMapControl?.({ type: "focus_active_roof" });
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: assistantId,
+        role: "assistant",
+        content: t.aiActionZoomed.replace("{name}", building.name),
+        capturingSnapshot: true,
+        actionBadges: [t.aiActionZoomed.replace("{name}", building.name)],
+      },
+    ]);
+    await captureSnapshotIntoMessage(assistantId, building, result?.systemKw);
+  };
+
+  const handleJumpToPlace = async (place: AdvisorPlaceMatch) => {
+    if (jumpingPlaceId) return;
+    setJumpingPlaceId(place.id);
+    try {
+      const resolved = await resolvePlaceToBuilding(place);
+      addBuildings([resolved]);
+      onSelectPlace?.(resolved);
+    } finally {
+      setJumpingPlaceId(null);
     }
   };
 
@@ -697,11 +893,109 @@ export function SolarAdvisor({
                 <div key={m.id} className="w-full max-w-[92%] space-y-1.5">
                   {m.estimate && <ChatEstimateCards {...m.estimate} t={t} />}
                   <div className="rounded-2xl rounded-tl-sm border border-white/[0.07] bg-[#141614] px-4 py-3 text-[13px] leading-relaxed text-neutral-200">
+                    {m.actionBadges && m.actionBadges.length > 0 && (
+                      <div className="mb-2 flex flex-wrap gap-1.5">
+                        {m.actionBadges.map((badge, bi) => (
+                          <span
+                            key={`${m.id}-act-${bi}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#d4f56a]/35 bg-[#d4f56a]/12 px-2 py-0.5 text-[10.5px] font-semibold text-[#d4f56a]"
+                          >
+                            <MapPin className="size-2.5" />
+                            <span>{badge}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {m.content ? (
                       <SafeMessageText text={m.content} />
                     ) : streaming ? (
                       <AiThinkingWave label={t.aiThinking} />
                     ) : null}
+                    {m.capturingSnapshot && (
+                      <div className="mt-3 flex items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0c0d0c] px-3 py-2.5 text-[11.5px] text-neutral-300">
+                        <Loader2 className="size-3.5 animate-spin text-[#d4f56a]" />
+                        <span>{t.aiCapturingRoof}</span>
+                      </div>
+                    )}
+                    {m.snapshot && (
+                      <div className="mt-3 overflow-hidden rounded-xl border border-[#d4f56a]/30 bg-[#0c0d0c]">
+                        <img
+                          src={m.snapshot.imageDataUrl}
+                          alt={`${t.aiSnapshotTitle} — ${m.snapshot.buildingName}`}
+                          className="block aspect-square w-full object-cover"
+                        />
+                        <div className="flex items-center justify-between gap-2 px-3 py-2">
+                          <div className="min-w-0">
+                            <p className="truncate text-[11.5px] font-semibold text-white">
+                              {t.aiSnapshotTitle}
+                            </p>
+                            <p className="truncate text-[10px] text-neutral-400">
+                              {m.snapshot.buildingName}
+                              {m.snapshot.footprintM2
+                                ? ` · ${Math.round(m.snapshot.footprintM2)} m²`
+                                : ""}
+                            </p>
+                          </div>
+                          <a
+                            href={m.snapshot.imageDataUrl}
+                            download={`rooftop-${
+                              m.snapshot.buildingName
+                                .toLowerCase()
+                                .replace(/[^a-z0-9]+/g, "-")
+                                .slice(0, 32) || "snapshot"
+                            }.png`}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d4f56a] px-2.5 py-1 text-[10.5px] font-bold text-[#0c0d0c] transition-colors hover:bg-[#bef264]"
+                          >
+                            <Download className="size-3" />
+                            <span>{t.aiDownloadPng}</span>
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                    {m.places && m.places.length > 0 && (
+                      <div className="mt-3 space-y-1.5 border-t border-white/[0.08] pt-2.5">
+                        <p className="text-[10.5px] font-medium text-neutral-400">
+                          {t.aiJumpPlacesTitle}
+                        </p>
+                        {m.places.map((place) => {
+                          const isOpening = jumpingPlaceId === place.id;
+                          return (
+                            <button
+                              key={place.id}
+                              type="button"
+                              disabled={Boolean(jumpingPlaceId)}
+                              onClick={() => void handleJumpToPlace(place)}
+                              className="flex w-full items-center justify-between gap-2.5 rounded-xl border border-white/[0.08] bg-[#0c0d0c] px-3 py-2 text-left transition-colors hover:border-[#d4f56a]/50 hover:bg-[#191d14] disabled:opacity-60"
+                            >
+                              <div className="flex min-w-0 items-start gap-2">
+                                <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#d4f56a]" />
+                                <div className="min-w-0">
+                                  <p className="truncate text-[12px] font-semibold text-white">
+                                    {place.name}
+                                  </p>
+                                  <p className="truncate text-[10.5px] text-neutral-400">
+                                    {place.address}
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#d4f56a] px-2.5 py-1 text-[10.5px] font-bold text-[#0c0d0c]">
+                                {isOpening ? (
+                                  <>
+                                    <Loader2 className="size-3 animate-spin" />
+                                    {t.aiOpeningRoof}
+                                  </>
+                                ) : (
+                                  <>
+                                    {t.aiOpenRoofOnMap}
+                                    <ArrowUpRight className="size-3" />
+                                  </>
+                                )}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     {m.extractedBillInr && m.extractedBillInr >= 500 && building && (
                       <div className="mt-3 pt-2.5 border-t border-white/[0.08]">
                         <button
@@ -783,6 +1077,24 @@ export function SolarAdvisor({
                   <SafeMessageText text={m.content} />
                 ) : (
                   <AiThinkingWave label={t.aiThinking} />
+                )}
+                {m.places && m.places.length > 0 && (
+                  <div className="mt-2 space-y-1 border-t border-border pt-2">
+                    {m.places.slice(0, 2).map((place) => (
+                      <button
+                        key={place.id}
+                        type="button"
+                        disabled={Boolean(jumpingPlaceId)}
+                        onClick={() => void handleJumpToPlace(place)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 text-left text-[11px] hover:border-primary/40 disabled:opacity-60"
+                      >
+                        <span className="truncate font-medium">{place.name}</span>
+                        <span className="shrink-0 font-semibold text-primary">
+                          {jumpingPlaceId === place.id ? t.aiOpeningRoof : t.aiOpenRoofOnMap}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
             ),
@@ -866,6 +1178,18 @@ export function SolarAdvisor({
                   >
                     <Sun className="size-3" />
                     <span>{t.aiChipAudit}</span>
+                  </button>
+                )}
+                {building && (
+                  <button
+                    type="button"
+                    disabled={streaming}
+                    onClick={() => void handleManualSnapshot()}
+                    title={t.aiCaptureRoof}
+                    aria-label={t.aiCaptureRoof}
+                    className="grid size-8 shrink-0 place-items-center rounded-full border border-white/[0.1] bg-white/[0.04] text-neutral-300 transition-colors hover:border-[#d4f56a]/45 hover:text-[#d4f56a] disabled:opacity-50"
+                  >
+                    <Camera className="size-3.5" />
                   </button>
                 )}
               </div>
@@ -986,63 +1310,115 @@ export function SolarAdvisor({
   );
 }
 
-/** Renders plain text lines, **bold** spans, and safe HTTPS links using React nodes. */
+/** Renders clean, human-friendly chat formatting using safe React nodes (no raw # hashes or HTML). */
+function renderInlineSegments(text: string): React.ReactNode[] {
+  const segments = text.split(
+    /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https:\/\/[^\s)]+\)|https:\/\/[^\s),;]+)/g,
+  );
+  return segments.map((seg, j) => {
+    if (seg.startsWith("**") && seg.endsWith("**") && seg.length > 4) {
+      return (
+        <strong key={j} className="font-semibold text-white">
+          {seg.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (seg.startsWith("`") && seg.endsWith("`") && seg.length > 2) {
+      return (
+        <span key={j} className="rounded bg-white/[0.08] px-1 py-0.5 font-medium text-[#d4f56a]">
+          {seg.slice(1, -1)}
+        </span>
+      );
+    }
+    const mdMatch = /^\[([^\]]+)\]\((https:\/\/[^\s)]+)\)$/.exec(seg);
+    if (mdMatch) {
+      const label = mdMatch[1] ?? "";
+      const href = mdMatch[2] ?? "";
+      return (
+        <a
+          key={j}
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-[#d4f56a] underline decoration-[#d4f56a]/50 underline-offset-2 hover:text-[#e5fb99]"
+        >
+          {label}
+        </a>
+      );
+    }
+    if (seg.startsWith("https://")) {
+      const cleaned = seg.replace(/[.!?]+$/, "");
+      const trailing = seg.slice(cleaned.length);
+      return (
+        <span key={j}>
+          <a
+            href={cleaned}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-[#d4f56a] underline decoration-[#d4f56a]/50 underline-offset-2 hover:text-[#e5fb99]"
+          >
+            {cleaned}
+          </a>
+          {trailing}
+        </span>
+      );
+    }
+    return <span key={j}>{seg}</span>;
+  });
+}
+
 function SafeMessageText({ text }: { text: string }) {
   const lines = text.split(/\r?\n/);
   return (
-    <div className="space-y-1.5">
-      {lines.map((line, i) => {
-        if (!line.trim()) return <div key={i} className="h-0.5" />;
-        const segments = line.split(
-          /(\*\*[^*]+\*\*|\[[^\]]+\]\(https:\/\/[^\s)]+\)|https:\/\/[^\s),;]+)/g,
-        );
-        return (
-          <p key={i}>
-            {segments.map((seg, j) => {
-              if (seg.startsWith("**") && seg.endsWith("**") && seg.length > 4) {
-                return (
-                  <strong key={j} className="font-semibold text-white">
-                    {seg.slice(2, -2)}
-                  </strong>
-                );
-              }
-              const mdMatch = /^\[([^\]]+)\]\((https:\/\/[^\s)]+)\)$/.exec(seg);
-              if (mdMatch) {
-                const label = mdMatch[1] ?? "";
-                const href = mdMatch[2] ?? "";
-                return (
-                  <a
-                    key={j}
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-semibold text-[#d4f56a] underline decoration-[#d4f56a]/50 underline-offset-2 hover:text-[#e5fb99]"
-                  >
-                    {label}
-                  </a>
-                );
-              }
-              if (seg.startsWith("https://")) {
-                const cleaned = seg.replace(/[.!?]+$/, "");
-                const trailing = seg.slice(cleaned.length);
-                return (
-                  <span key={j}>
-                    <a
-                      href={cleaned}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-semibold text-[#d4f56a] underline decoration-[#d4f56a]/50 underline-offset-2 hover:text-[#e5fb99]"
-                    >
-                      {cleaned}
-                    </a>
-                    {trailing}
-                  </span>
-                );
-              }
-              return <span key={j}>{seg}</span>;
-            })}
-          </p>
-        );
+    <div className="space-y-1.5 text-[13px] leading-relaxed text-neutral-200">
+      {lines.map((rawLine, i) => {
+        const line = rawLine.trim();
+        if (!line) return <div key={i} className="h-1" />;
+
+        // Hide raw horizontal rules and replace with a subtle divider
+        if (/^([-*_]){3,}$/.test(line)) {
+          return <hr key={i} className="my-2 border-white/[0.08]" />;
+        }
+
+        // Convert markdown headings (#, ##, ###, ####) into clean bold labels with zero raw hashes
+        const headingMatch = /^#{1,6}\s+(.+)$/.exec(line);
+        if (headingMatch) {
+          const title = (headingMatch[1] ?? "").replace(/\*+/g, "").trim();
+          return (
+            <p key={i} className="pt-1.5 text-[13px] font-semibold text-[#d4f56a]">
+              {title}
+            </p>
+          );
+        }
+
+        // Bullet points (- item / * item)
+        const bulletMatch = /^[-*•]\s+(.+)$/.exec(line);
+        if (bulletMatch) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-1">
+              <span
+                className="mt-2 size-1 shrink-0 rounded-full bg-[#d4f56a]/80"
+                aria-hidden="true"
+              />
+              <p className="min-w-0 flex-1">{renderInlineSegments(bulletMatch[1] ?? "")}</p>
+            </div>
+          );
+        }
+
+        // Numbered steps (1. item)
+        const numMatch = /^(\d+)[.)]\s+(.+)$/.exec(line);
+        if (numMatch) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-0.5">
+              <span className="shrink-0 font-semibold text-[#d4f56a] tabular-nums">
+                {numMatch[1]}.
+              </span>
+              <p className="min-w-0 flex-1">{renderInlineSegments(numMatch[2] ?? "")}</p>
+            </div>
+          );
+        }
+
+        return <p key={i}>{renderInlineSegments(rawLine)}</p>;
       })}
     </div>
   );

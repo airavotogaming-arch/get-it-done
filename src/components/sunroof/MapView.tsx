@@ -54,9 +54,13 @@ interface Props {
   hasApiKey: boolean;
   onSelect: (id: string) => void;
   onMapClick?: (lat: number, lng: number) => void;
+  onUpdatePolygon?: (id: string, polygon: [number, number][]) => void;
   onReady: (controller: MapController) => void;
   panelPolygons?: [number, number][][] | undefined;
   colorScheme?: "dark" | "light" | undefined;
+  drawMode?: boolean | undefined;
+  drawPoints?: [number, number][] | undefined;
+  editCornersMode?: boolean | undefined;
 }
 
 interface CallbackProps {
@@ -290,24 +294,28 @@ function createPinHandle(
     typeof google.maps.marker?.AdvancedMarkerElement === "function";
 
   if (canUseAdvanced) {
-    const marker = new google.maps.marker.AdvancedMarkerElement({
-      position: { lat: opts.lat, lng: opts.lng },
-      title: opts.title,
-      content: opts.content,
-      anchorLeft: "-50%",
-      anchorTop: "-50%",
-      zIndex: opts.zIndex,
-    });
-    marker.addEventListener("gmp-click", opts.onClick);
-    return {
-      attach: (m) => {
-        try {
-          marker.map = m;
-        } catch {
-          // Ignore Google Maps AdvancedMarkerElement detach crash during unmount/auth failure
-        }
-      },
-    };
+    try {
+      const marker = new google.maps.marker.AdvancedMarkerElement({
+        position: { lat: opts.lat, lng: opts.lng },
+        title: opts.title,
+        content: opts.content,
+        anchorLeft: "-50%",
+        anchorTop: "-50%",
+        zIndex: opts.zIndex,
+      });
+      marker.addEventListener("gmp-click", opts.onClick);
+      return {
+        attach: (m) => {
+          try {
+            marker.map = m;
+          } catch {
+            // Ignore Google Maps AdvancedMarkerElement detach crash during unmount/auth failure
+          }
+        },
+      };
+    } catch {
+      // Fall back to OverlayView pin if AdvancedMarkerElement fails at runtime
+    }
   }
 
   return createOverlayPin(opts);
@@ -321,9 +329,19 @@ function createGoogleMarker(
   onSelect: (id: string) => void,
   selectedPanelCount?: number,
 ): MapPinHandle {
+  // Position the selected pill above the roof's northernmost edge so it never covers small roofs or drag handles.
+  let lat = building.lat;
+  const lng = building.lng;
+  if (selected && building.polygon && building.polygon.length >= 3) {
+    let maxLat = -Infinity;
+    for (const [pLat] of building.polygon) {
+      if (pLat > maxLat) maxLat = pLat;
+    }
+    if (Number.isFinite(maxLat)) lat = maxLat;
+  }
   return createPinHandle(map, {
-    lat: building.lat,
-    lng: building.lng,
+    lat,
+    lng,
     title: building.name,
     content: markerContent(building, selected, done, selectedPanelCount),
     zIndex: selected ? 1000 : done ? 200 : 100,
@@ -616,6 +634,10 @@ function GoogleMapLayers({
   fluxIntensity,
   panelPolygons,
   onSelect,
+  onUpdatePolygon,
+  drawMode = false,
+  drawPoints,
+  editCornersMode = false,
 }: Pick<
   Props,
   | "buildings"
@@ -631,9 +653,15 @@ function GoogleMapLayers({
   | "fluxIntensity"
   | "panelPolygons"
   | "onSelect"
+  | "onUpdatePolygon"
+  | "drawMode"
+  | "drawPoints"
+  | "editCornersMode"
 >) {
   const map = useMap();
   const selectRef = useRef(onSelect);
+  const updatePolygonRef = useRef(onUpdatePolygon);
+  updatePolygonRef.current = onUpdatePolygon;
   const cameraRef = useRef({ is3d, heading });
   const prevSelectedIdRef = useRef<string | null>(null);
   const [webglOverlayActive, setWebglOverlayActive] = useState(false);
@@ -791,7 +819,11 @@ function GoogleMapLayers({
 
     const detachOverlay = () => {
       if (overlay) {
-        overlay.setMap(null);
+        try {
+          overlay.setMap(null);
+        } catch {
+          // Ignore teardown error if map context already lost
+        }
         overlay = null;
       }
       overlayRef.current = null;
@@ -1107,6 +1139,7 @@ function GoogleMapLayers({
   useEffect(() => {
     if (!map || webglOverlayActive) return;
     const mvcOverlays: Array<google.maps.Polygon | google.maps.Polyline> = [];
+    const cleanupTimers: Array<() => void> = [];
     const selected = buildings.find((b) => b.id === selectedId) ?? buildings[0] ?? null;
     if (!selected) return;
 
@@ -1198,7 +1231,7 @@ function GoogleMapLayers({
         // Every roof is filled lime (stronger = better roof); the chosen one gets the sun map.
         const basePoly = new google.maps.Polygon({
           paths: geoRing,
-          clickable: true,
+          clickable: !drawMode,
           strokeColor: ROOF_HEX,
           strokeOpacity: isSel ? 0.95 : 0.8,
           strokeWeight: isSel ? 1.6 : 1,
@@ -1229,19 +1262,71 @@ function GoogleMapLayers({
         }
       }
 
-      if (isSel && (showMask || !showFlux)) {
+      if (isSel && (showMask || !showFlux || b.id.startsWith("pin-") || editCornersMode)) {
+        const isEditableCustom =
+          !drawMode &&
+          (b.id.startsWith("pin-") || editCornersMode) &&
+          Boolean(updatePolygonRef.current);
         const maskPoly = new google.maps.Polygon({
           paths: geoRing,
-          clickable: true,
+          clickable: !drawMode,
+          editable: isEditableCustom,
+          draggable: isEditableCustom,
           strokeColor: "#d4f56a",
-          strokeOpacity: showMask ? 1 : 0.72,
-          strokeWeight: showMask ? 2.5 : 1.5,
+          strokeOpacity: showMask || isEditableCustom ? 1 : 0.72,
+          strokeWeight: isEditableCustom ? 2.6 : showMask ? 2.5 : 1.5,
           fillColor: "#d4f56a",
-          fillOpacity: showMask ? (showFlux ? 0.06 : 0.16) : 0.04,
-          zIndex: 20,
+          fillOpacity: isEditableCustom ? 0.16 : showMask ? (showFlux ? 0.06 : 0.16) : 0.04,
+          zIndex: isEditableCustom ? 30 : 20,
           map,
         });
-        maskPoly.addListener("click", () => selectRef.current(b.id));
+        if (isEditableCustom) {
+          let isDragging = false;
+          let syncTimer: number | null = null;
+          const flushPoly = () => {
+            if (syncTimer !== null) {
+              window.clearTimeout(syncTimer);
+              syncTimer = null;
+            }
+            const path = maskPoly.getPath();
+            const pts: [number, number][] = [];
+            for (let i = 0; i < path.getLength(); i += 1) {
+              const p = path.getAt(i);
+              pts.push([p.lat(), p.lng()]);
+            }
+            if (pts.length >= 3) {
+              updatePolygonRef.current?.(b.id, pts);
+            }
+          };
+          const scheduleSync = () => {
+            if (isDragging) return;
+            if (syncTimer !== null) window.clearTimeout(syncTimer);
+            syncTimer = window.setTimeout(flushPoly, 120);
+          };
+          const polyPath = maskPoly.getPath();
+          polyPath.addListener("set_at", scheduleSync);
+          polyPath.addListener("insert_at", scheduleSync);
+          polyPath.addListener("remove_at", scheduleSync);
+          maskPoly.addListener("dragstart", () => {
+            isDragging = true;
+            if (syncTimer !== null) {
+              window.clearTimeout(syncTimer);
+              syncTimer = null;
+            }
+          });
+          maskPoly.addListener("dragend", () => {
+            isDragging = false;
+            flushPoly();
+          });
+          cleanupTimers.push(() => {
+            if (syncTimer !== null) {
+              window.clearTimeout(syncTimer);
+              syncTimer = null;
+            }
+          });
+        } else {
+          maskPoly.addListener("click", () => selectRef.current(b.id));
+        }
         mvcOverlays.push(maskPoly);
       }
     }
@@ -1279,7 +1364,14 @@ function GoogleMapLayers({
     }
 
     return () => {
-      for (const item of mvcOverlays) item.setMap(null);
+      for (const cancel of cleanupTimers) cancel();
+      for (const item of mvcOverlays) {
+        try {
+          item.setMap(null);
+        } catch {
+          // Ignore teardown error when Google Maps unmounts early
+        }
+      }
     };
   }, [
     map,
@@ -1293,7 +1385,67 @@ function GoogleMapLayers({
     showPanels,
     fluxIntensity,
     panelPolygons,
+    drawMode,
+    editCornersMode,
   ]);
+
+  // Dedicated lightweight overlay for click-to-draw exact roof shape
+  useEffect(() => {
+    if (!map) return;
+    map.setOptions({ draggableCursor: drawMode ? "crosshair" : null });
+    if (!drawMode || !drawPoints || drawPoints.length === 0) return;
+
+    const overlays: Array<{ setMap: (m: google.maps.Map | null) => void }> = [];
+    const latLngPath = drawPoints.map(([lat, lng]) => ({ lat, lng }));
+
+    if (latLngPath.length >= 3) {
+      overlays.push(
+        new google.maps.Polygon({
+          paths: latLngPath,
+          clickable: false,
+          strokeColor: "#d4f56a",
+          strokeOpacity: 1,
+          strokeWeight: 2.5,
+          fillColor: "#d4f56a",
+          fillOpacity: 0.22,
+          zIndex: 45,
+          map,
+        }),
+      );
+    } else if (latLngPath.length === 2) {
+      overlays.push(
+        new google.maps.Polyline({
+          path: latLngPath,
+          clickable: false,
+          strokeColor: "#d4f56a",
+          strokeOpacity: 1,
+          strokeWeight: 2.5,
+          zIndex: 45,
+          map,
+        }),
+      );
+    }
+
+    drawPoints.forEach(([lat, lng], idx) => {
+      overlays.push(
+        new google.maps.Circle({
+          center: { lat, lng },
+          radius: idx === 0 ? 1.6 : 1.2,
+          clickable: false,
+          strokeColor: "#0c0d0c",
+          strokeWeight: 1.5,
+          fillColor: idx === 0 ? "#ffffff" : "#d4f56a",
+          fillOpacity: 1,
+          zIndex: 46,
+          map,
+        }),
+      );
+    });
+
+    return () => {
+      for (const o of overlays) o.setMap(null);
+    };
+  }, [map, drawMode, drawPoints]);
 
   return null;
 }
@@ -1320,9 +1472,13 @@ export default function MapView({
   hasApiKey,
   onSelect,
   onMapClick,
+  onUpdatePolygon,
   onReady,
   panelPolygons,
   colorScheme = "dark",
+  drawMode = false,
+  drawPoints,
+  editCornersMode = false,
 }: Props) {
   const isLight = colorScheme === "light";
   const status = useApiLoadingStatus();
@@ -1341,7 +1497,15 @@ export default function MapView({
     };
     console.error = (...args: unknown[]) => {
       originalError.apply(console, args);
-      const message = args.map((arg) => String(arg)).join(" ");
+      const message = args
+        .map((arg) => {
+          try {
+            return String(arg);
+          } catch {
+            return "";
+          }
+        })
+        .join(" ");
       if (message.includes("RefererNotAllowedMapError")) setAuthError("referer");
     };
     return () => {
@@ -1507,6 +1671,10 @@ export default function MapView({
           fluxIntensity={fluxIntensity}
           panelPolygons={panelPolygons}
           onSelect={onSelect}
+          drawMode={drawMode}
+          drawPoints={drawPoints}
+          editCornersMode={editCornersMode}
+          {...(onUpdatePolygon ? { onUpdatePolygon } : {})}
         />
       </GoogleMap>
 

@@ -173,6 +173,26 @@ export function isInsideThaneCity(lat: number, lng: number, address?: string): b
   return inside;
 }
 
+/** Bounding rectangle covering all of India (mainland, islands, and territories). */
+export const INDIA_BOUNDS = {
+  south: 6.5,
+  west: 68.0,
+  north: 37.6,
+  east: 97.5,
+} as const;
+
+/** Returns true for finite coordinates anywhere inside India's bounding box. */
+export function isInsideIndia(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= INDIA_BOUNDS.south &&
+    lat <= INDIA_BOUNDS.north &&
+    lng >= INDIA_BOUNDS.west &&
+    lng <= INDIA_BOUNDS.east
+  );
+}
+
 /** Geodesic planar-projected area (m²) for a lat/lng polygon ring. */
 export function polygonAreaM2(polygon: [number, number][]): number {
   if (polygon.length < 3) return 0;
@@ -1499,20 +1519,41 @@ export function createPinnedThaneBuilding(params: {
   type: BuildingType;
 }): Building {
   const spec = PIN_FOOTPRINT_BY_TYPE[params.type];
-  const loc = params.locality?.trim() || "Thane";
+  const derivedAddrLoc = params.address
+    .split(",")
+    .map((p) => p.trim())
+    .filter((p) => p && !/^\d{6}$/.test(p) && p.toLowerCase() !== "india")
+    .slice(0, 2)
+    .join(", ");
+  const loc = params.locality?.trim() || derivedAddrLoc || "India";
   const slug = `${params.lat.toFixed(5)}-${params.lng.toFixed(5)}`.replaceAll(".", "");
+  const lat = +params.lat.toFixed(6);
+  const lng = +params.lng.toFixed(6);
+  const halfW = Math.sqrt(spec.footprint * 1.4) / 2;
+  const halfH = spec.footprint / (halfW * 4);
+  const mLat = 111320;
+  const mLng = 111320 * Math.cos((lat * Math.PI) / 180);
+  const dLat = halfH / mLat;
+  const dLng = halfW / mLng;
+  const polygon: [number, number][] = [
+    [+(lat + dLat).toFixed(6), +(lng - dLng).toFixed(6)],
+    [+(lat + dLat).toFixed(6), +(lng + dLng).toFixed(6)],
+    [+(lat - dLat).toFixed(6), +(lng + dLng).toFixed(6)],
+    [+(lat - dLat).toFixed(6), +(lng - dLng).toFixed(6)],
+  ];
   return {
     id: `pin-${slug}`,
-    name: params.name.trim() || "Thane Roof Pin",
+    name: params.name.trim() || "Custom House Roof",
     locality: loc,
     localityMr: loc,
-    address: params.address.trim() || "Thane, Maharashtra",
-    lat: +params.lat.toFixed(6),
-    lng: +params.lng.toFixed(6),
+    address: params.address.trim() || "India",
+    lat,
+    lng,
     type: params.type,
-    footprint: spec.footprint,
+    footprint: polygonAreaM2(polygon),
     suitability: estimateSuitability(spec.footprint, 4),
     bill: estimateBaselineBill(params.type, spec.footprint, spec.levels),
+    polygon,
     levels: spec.levels,
     isLiveOsm: true,
   };

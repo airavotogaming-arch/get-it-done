@@ -123,11 +123,11 @@ export function AiAdvisor({ building, inputs, result, lang, mode = "full" }: AiA
 
   const askForCurrentOffers = () =>
     void sendQuestion(
-      `Search current listings on Amazon.in, Flipkart, WAAREE's official shop, and solar-panel sellers near ${building.locality}, Thane/Bhiwandi. Compare ${result.panelWatt}-Wp panels or the nearest 540–600Wp models. Give the exact seller, model, pack size, verified per-panel and pack price, stated stock, freight, delivery, installation inclusion, and the date/time checked; include direct HTTPS source URLs and cite the listings. Do not guess details that are not shown. For this ${result.systemKw.toFixed(1)} kW system, calculate an indicative panel-only total separately from the app's ₹${Math.round(result.grossCost).toLocaleString("en-IN")} full-system estimate, which is a planning estimate and not a retailer quote. Remind me to verify the current offer and delivery pincode at checkout.`,
+      `Search current listings on Amazon.in, Flipkart, WAAREE's official shop, and solar-panel sellers near ${building.locality}, India. Compare ${result.panelWatt}-Wp panels or the nearest 540–600Wp models. Give the exact seller, model, pack size, verified per-panel and pack price, stated stock, freight, delivery, installation inclusion, and the date/time checked; include direct HTTPS source URLs and cite the listings. Do not guess details that are not shown. For this ${result.systemKw.toFixed(1)} kW system, calculate an indicative panel-only total separately from the app's ₹${Math.round(result.grossCost).toLocaleString("en-IN")} full-system estimate, which is a planning estimate and not a retailer quote. Remind me to verify the current offer and delivery pincode at checkout.`,
       text.advisorSearchCurrentOffersQuestion,
     );
 
-  const nearbyMapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(`solar panel supplier near ${building.locality}, Thane, Maharashtra`)}`;
+  const nearbyMapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(`solar panel supplier near ${building.locality}, India`)}`;
   const amazonUrl = "https://www.amazon.in/s?k=550Wp+solar+panel";
   const flipkartUrl = "https://www.flipkart.com/search?q=550w+solar+panel";
   const money = (value: number) => `₹${Math.round(value).toLocaleString("en-IN")}`;

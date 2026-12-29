@@ -347,7 +347,7 @@ function PlacePhotosGallery({
       if (!clientPlacesPhotosBlocked && placesLib?.Place?.searchByText) {
         try {
           const { places } = await placesLib.Place.searchByText({
-            textQuery: `${buildingName}, ${locality}, Thane`,
+            textQuery: `${buildingName}, ${locality}, India`,
             fields: ["id", "displayName", "photos", "googleMapsURI"],
             locationBias: { center: { lat, lng }, radius: 1500 },
             maxResultCount: 1,
@@ -425,7 +425,7 @@ function PlacePhotosGallery({
   const mapsFallbackUrl =
     googleMapsUri ||
     `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-      `${buildingName}, ${locality}, Thane`,
+      `${buildingName}, ${locality}, India`,
     )}`;
 
   const activePhoto = photos[activeIdx] ?? photos[0];

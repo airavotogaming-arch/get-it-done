@@ -9,6 +9,8 @@ import {
   Loader2,
   MapPin,
   Search,
+  ShieldCheck,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Icon3d, type Icon3dName } from "./Icon3d";
@@ -20,7 +22,7 @@ import {
   defaultBillForType,
   defaultInputs,
   estimateBillScenario,
-  isInsideThaneCity,
+  isInsideIndia,
   MAX_MONTHLY_BILL_INR,
   MIN_SIZABLE_BILL_INR,
   sanitizeMonthlyBill,
@@ -361,9 +363,13 @@ export function OnboardingFlow({
   const [snappingLoc, setSnappingLoc] = useState(false);
   const [locNotice, setLocNotice] = useState<string | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
+  const [locModalOpen, setLocModalOpen] = useState(false);
+  const [locPermState, setLocPermState] = useState<"prompt" | "denied">("prompt");
   const [placeHits, setPlaceHits] = useState<SearchPlaceHit[]>([]);
   const [osmHits, setOsmHits] = useState<Building[]>([]);
   const searchSeq = useRef(0);
+  const snapSeq = useRef(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Keep default building aligned with propertyType until user explicitly picks a roof
   const selectPropertyType = (nextType: BuildingType) => {
@@ -429,6 +435,8 @@ export function OnboardingFlow({
 
   const pickBuilding = useCallback(
     (b: Building) => {
+      searchSeq.current += 1;
+      setSearchingLoc(false);
       setChosenBuilding(b);
       setUserPickedBuilding(true);
       setLocNotice(null);
@@ -444,98 +452,167 @@ export function OnboardingFlow({
 
   const snapCoordinatesToBuilding = useCallback(
     async (lat: number, lng: number, name: string, address: string) => {
-      setSnappingLoc(true);
+      const mySnap = ++snapSeq.current;
+      searchSeq.current += 1;
+      setSearchingLoc(false);
       setLocNotice(null);
+
+      // Select the clicked place immediately so the UI responds right away and never feels stuck.
+      const instantPin = createPinnedThaneBuilding({
+        lat,
+        lng,
+        name,
+        address,
+        type: propertyType,
+      });
+      addBuildings([instantPin]);
+      pickBuilding(instantPin);
+
+      // Upgrade silently to the exact OpenStreetMap building polygon if found quickly.
+      setSnappingLoc(true);
       try {
-        const snapped = await lookupOsmBuildingAtPoint({
-          data: {
-            lat,
-            lng,
-            preferredName: name,
-            preferredAddress: address,
-          },
-        });
+        const snapped = await Promise.race([
+          lookupOsmBuildingAtPoint({
+            data: {
+              lat,
+              lng,
+              preferredName: name,
+              preferredAddress: address,
+            },
+          }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000)),
+        ]);
+        if (snapSeq.current !== mySnap) return;
         if (snapped) {
           const resolved: Building = {
             ...snapped,
-            name: snapped.name.startsWith("Thane Roof #") ? name : snapped.name,
+            name:
+              snapped.name.startsWith("Solar Roof #") || snapped.name.startsWith("Thane Roof #")
+                ? name
+                : snapped.name,
             address: address || snapped.address,
           };
           addBuildings([resolved]);
-          pickBuilding(resolved);
-          return;
+          setChosenBuilding(resolved);
+          setUserPickedBuilding(true);
+          if (!userEditedBill && resolved.bill >= 500) {
+            setBillText(String(Math.round(resolved.bill)));
+          }
         }
-        // Geocoded coordinate inside Thane without an OSM polygon yet: create pinned Thane roof
-        const pinned = createPinnedThaneBuilding({
-          lat,
-          lng,
-          name,
-          address,
-          type: propertyType,
-        });
-        addBuildings([pinned]);
-        pickBuilding(pinned);
       } catch {
-        const pinned = createPinnedThaneBuilding({
-          lat,
-          lng,
-          name,
-          address,
-          type: propertyType,
-        });
-        addBuildings([pinned]);
-        pickBuilding(pinned);
+        // Keep the instant pin selected
       } finally {
-        setSnappingLoc(false);
+        if (snapSeq.current === mySnap) setSnappingLoc(false);
       }
     },
-    [addBuildings, pickBuilding, propertyType],
+    [addBuildings, pickBuilding, propertyType, userEditedBill],
   );
 
   const handleUseMyLocation = () => {
-    if (gpsLoading || !("geolocation" in navigator)) return;
+    if (gpsLoading) return;
+    if (!("geolocation" in navigator)) {
+      setLocNotice(t.onboardingLocUnavailable);
+      return;
+    }
     setGpsLoading(true);
     setLocNotice(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const { latitude, longitude } = pos.coords;
-        if (!isInsideThaneCity(latitude, longitude)) {
-          setGpsLoading(false);
-          setLocNotice(t.onboardingLocOutsideThane);
-          return;
-        }
-        void lookupOsmBuildingAtPoint({
-          data: { lat: latitude, lng: longitude },
-        })
-          .then((found) => {
-            if (found) {
-              addBuildings([found]);
-              pickBuilding(found);
-            } else {
-              const pinned = createPinnedThaneBuilding({
-                lat: latitude,
-                lng: longitude,
-                name: `${t.locateMe} (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`,
-                address: "Thane, Maharashtra",
-                type: propertyType,
-              });
-              addBuildings([pinned]);
-              pickBuilding(pinned);
-              setLocNotice(t.onboardingLocNoGpsBuilding);
-            }
-          })
-          .catch(() => {
-            setLocNotice(t.onboardingLocNoGpsBuilding);
-          })
-          .finally(() => setGpsLoading(false));
-      },
-      () => {
+
+    const onSuccess = (pos: GeolocationPosition) => {
+      const { latitude, longitude } = pos.coords;
+      if (!isInsideIndia(latitude, longitude)) {
         setGpsLoading(false);
         setLocNotice(t.onboardingLocOutsideThane);
+        return;
+      }
+      void lookupOsmBuildingAtPoint({
+        data: { lat: latitude, lng: longitude },
+      })
+        .then((found) => {
+          if (found) {
+            addBuildings([found]);
+            pickBuilding(found);
+          } else {
+            const pinned = createPinnedThaneBuilding({
+              lat: latitude,
+              lng: longitude,
+              name: `${t.locateMe} (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`,
+              address: "India",
+              type: propertyType,
+            });
+            addBuildings([pinned]);
+            pickBuilding(pinned);
+            setLocNotice(t.onboardingLocNoGpsBuilding);
+          }
+        })
+        .catch(() => {
+          setLocNotice(t.onboardingLocNoGpsBuilding);
+        })
+        .finally(() => setGpsLoading(false));
+    };
+
+    const showGeoError = (err: GeolocationPositionError) => {
+      setGpsLoading(false);
+      if (err.code === err.PERMISSION_DENIED) {
+        setLocNotice(t.onboardingLocDenied);
+        setLocPermState("denied");
+        setLocModalOpen(true);
+      } else if (err.code === err.TIMEOUT) {
+        setLocNotice(t.onboardingLocTimeout);
+      } else {
+        setLocNotice(t.onboardingLocUnavailable);
+      }
+    };
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      (err) => {
+        // Desktop browsers often fail high-accuracy GPS; retry once with Wi-Fi / coarse location.
+        if (err.code === err.POSITION_UNAVAILABLE || err.code === err.TIMEOUT) {
+          navigator.geolocation.getCurrentPosition(onSuccess, showGeoError, {
+            enableHighAccuracy: false,
+            timeout: 10000,
+            maximumAge: 300000,
+          });
+          return;
+        }
+        showGeoError(err);
       },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+      { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 },
     );
   };
+
+  const handleOpenLocationPrompt = async () => {
+    if (gpsLoading || snappingLoc) return;
+    if (!("geolocation" in navigator)) {
+      setLocNotice(t.onboardingLocUnavailable);
+      return;
+    }
+    try {
+      if ("permissions" in navigator && typeof navigator.permissions.query === "function") {
+        const status = await navigator.permissions.query({ name: "geolocation" });
+        if (status.state === "granted") {
+          handleUseMyLocation();
+          return;
+        }
+        setLocPermState(status.state === "denied" ? "denied" : "prompt");
+        setLocModalOpen(true);
+        return;
+      }
+    } catch {
+      // Fallback to showing the permission popup when Permissions API is restricted
+    }
+    setLocPermState("prompt");
+    setLocModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (!locModalOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setLocModalOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [locModalOpen]);
 
   const activeBuilding = chosenBuilding ?? suggestedRoofs[0] ?? buildings[0] ?? null;
   const rawNumericBill = Number(billText);
@@ -678,7 +755,7 @@ export function OnboardingFlow({
 
       {/* Centered Single-Column Focal Flow */}
       <main className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="mx-auto my-auto flex max-h-full min-h-0 w-full max-w-[490px] flex-col px-4 py-6 sm:px-6 short:py-3!">
+        <div className="mx-auto my-auto flex w-full max-w-[490px] flex-col px-4 py-6 sm:px-6 short:py-3!">
           {/* SunRoof Thane Brand Mark */}
           <div className="mb-5 flex shrink-0 flex-col items-center short:mb-3! tiny:hidden">
             <div className="mb-3 grid h-14 w-20 place-items-center short:hidden border border-[#d4f56a]/30 bg-[#0d100c] px-2.5">
@@ -773,6 +850,7 @@ export function OnboardingFlow({
                 <div className="flex h-12 shrink-0 tiny:h-10! items-center gap-2.5 border border-white/15 bg-[#0c0e0d] px-3.5 transition-colors focus-within:border-[#d4f56a]">
                   <Search className="size-4 shrink-0 text-neutral-400" />
                   <input
+                    ref={searchInputRef}
                     value={locQuery}
                     onChange={(e) => setLocQuery(e.target.value)}
                     placeholder={t.onboardingLocPlaceholder}
@@ -806,7 +884,7 @@ export function OnboardingFlow({
                 {/* GPS Location Row */}
                 <button
                   type="button"
-                  onClick={handleUseMyLocation}
+                  onClick={() => void handleOpenLocationPrompt()}
                   disabled={gpsLoading || snappingLoc}
                   className="flex h-11 w-full shrink-0 items-center tiny:h-9! justify-center gap-2 border border-white/14 bg-[#0b0d0c] px-4 text-xs font-semibold text-neutral-200 transition-colors hover:border-[#d4f56a]/60 hover:text-[#d4f56a] disabled:opacity-50"
                 >
@@ -831,7 +909,7 @@ export function OnboardingFlow({
                 )}
 
                 {/* Search Results or Quick Thane Roofs */}
-                <div className="sr-scrollbar max-h-56 min-h-24 shrink overflow-y-auto tiny:min-h-14! border border-white/12 bg-[#0b0d0c] divide-y divide-white/[0.07]">
+                <div className="sr-scrollbar max-h-48 min-h-24 shrink-0 overflow-y-auto tiny:min-h-14! border border-white/12 bg-[#0b0d0c] divide-y divide-white/[0.07]">
                   {hasTypedQuery ? (
                     <>
                       {placeHits.map((p) => (
@@ -940,7 +1018,7 @@ export function OnboardingFlow({
 
                 {/* Active Selection Summary Strip */}
                 {activeBuilding && (
-                  <div className="flex items-center justify-between gap-3 border border-[#d4f56a]/45 bg-[#d4f56a]/[0.06] px-3.5 py-2.5 text-xs">
+                  <div className="flex shrink-0 items-center justify-between gap-3 border border-[#d4f56a]/45 bg-[#d4f56a]/[0.06] px-3.5 py-2.5 text-xs">
                     <div className="min-w-0">
                       <span className="block text-[10px] font-semibold tracking-wider text-[#d4f56a] uppercase">
                         {t.onboardingLocSelected}
@@ -957,18 +1035,18 @@ export function OnboardingFlow({
                 )}
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex shrink-0 items-center gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="flex h-12 shrink-0 tiny:h-10! shrink-0 items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
+                  className="flex h-12 shrink-0 tiny:h-10! items-center justify-center gap-1.5 border border-white/14 bg-[#0b0d0c] px-4 text-sm font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
                 >
                   <ArrowLeft className="size-4" />
                   <span>{t.onboardingBack}</span>
                 </button>
                 <button
                   type="button"
-                  disabled={!activeBuilding || snappingLoc}
+                  disabled={!activeBuilding}
                   onClick={() => setStep(3)}
                   className="flex h-12 shrink-0 tiny:h-10! flex-1 items-center justify-center gap-2 bg-[#d4f56a] px-5 text-sm font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b] disabled:opacity-50"
                 >
@@ -1137,6 +1215,104 @@ export function OnboardingFlow({
           )}
         </div>
       </main>
+
+      {locModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sr-loc-perm-title"
+          onClick={() => setLocModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(ev) => ev.stopPropagation()}
+            className="w-full max-w-sm border border-[#d4f56a]/35 bg-[#0d0e0d] p-5 text-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="grid size-10 shrink-0 place-items-center border border-[#d4f56a]/40 bg-[#d4f56a]/12 text-[#d4f56a]">
+                  {locPermState === "denied" ? (
+                    <MapPin className="size-5" />
+                  ) : (
+                    <Compass className="size-5" />
+                  )}
+                </div>
+                <h3 id="sr-loc-perm-title" className="text-base font-bold leading-snug text-white">
+                  {locPermState === "denied" ? t.locModalDeniedTitle : t.locModalTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLocModalOpen(false)}
+                aria-label={t.locModalNotNow}
+                className="grid size-7 shrink-0 place-items-center border border-white/10 text-neutral-400 transition-colors hover:border-white/25 hover:text-white"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-xs leading-relaxed text-neutral-300">
+              {locPermState === "denied" ? t.locModalDeniedBody : t.locModalBody}
+            </p>
+
+            {locPermState === "prompt" && (
+              <div className="mt-3 flex items-center gap-2 border border-white/[0.08] bg-[#141614] px-3 py-2 text-[11px] text-neutral-400">
+                <ShieldCheck className="size-3.5 shrink-0 text-[#d4f56a]" />
+                <span>{t.onboardingLocSubtitle}</span>
+              </div>
+            )}
+
+            <div className="mt-5 flex items-center gap-2">
+              {locPermState === "denied" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocModalOpen(false);
+                      searchInputRef.current?.focus();
+                    }}
+                    className="flex h-10 flex-1 items-center justify-center border border-white/14 bg-[#141614] px-3 text-xs font-medium text-neutral-200 transition-colors hover:border-white/30 hover:text-white"
+                  >
+                    {t.locModalSearchInstead}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocModalOpen(false);
+                      handleUseMyLocation();
+                    }}
+                    className="flex h-10 flex-1 items-center justify-center gap-1.5 bg-[#d4f56a] px-3 text-xs font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b]"
+                  >
+                    <Compass className="size-3.5" />
+                    {t.locModalTryAgain}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setLocModalOpen(false)}
+                    className="flex h-10 flex-1 items-center justify-center border border-white/14 bg-[#141614] px-3 text-xs font-medium text-neutral-300 transition-colors hover:border-white/30 hover:text-white"
+                  >
+                    {t.locModalNotNow}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocModalOpen(false);
+                      handleUseMyLocation();
+                    }}
+                    className="flex h-10 flex-1 items-center justify-center gap-1.5 bg-[#d4f56a] px-3 text-xs font-bold text-[#070808] transition-colors hover:bg-[#e1fb8b]"
+                  >
+                    <Compass className="size-3.5" />
+                    {t.locModalAllow}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

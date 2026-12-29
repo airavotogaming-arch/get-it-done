@@ -3,9 +3,9 @@ import path from "node:path";
 import { z } from "zod";
 import {
   DEFAULT_CONFIG,
-  THANE_BOUNDS,
+  INDIA_BOUNDS,
   estimateSanctionedLoadKw,
-  isInsideThaneCity,
+  isInsideIndia,
   maxPhysicalPanelsForBuilding,
   subsidyFor,
   tariffFor,
@@ -14,6 +14,11 @@ import {
   type SolarProviderEntry,
   type SolarSourcesReport,
 } from "./solar";
+import {
+  extractRoofPolygonFromMask,
+  segmentRoofFromSatelliteEdges,
+  stitchEsriSatellitePatch,
+} from "./sam-roof";
 
 const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
 const OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive";
@@ -27,8 +32,8 @@ const USER_AGENT = "SunRoofThane/1.0 (https://sunroof-thane.local)";
 
 const PRIMARY_MODEL = "qwen/qwen3.8-27b";
 const FALLBACK_MODEL = "openai/gpt-oss-20b";
-const VISION_PRIMARY_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
-const VISION_FALLBACK_MODEL = "meta-llama/llama-4-maverick-17b-128e-instruct";
+const VISION_PRIMARY_MODEL = "qwen/qwen3.8-27b";
+const VISION_FALLBACK_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
 
 const AdvisorContextSchema = z
   .object({
@@ -108,8 +113,8 @@ const AdvisorRequestSchema = z.object({
 const ResearchRequestSchema = z.object({
   buildingName: z.string().trim().min(1).max(160),
   locality: z.string().trim().min(1).max(120),
-  lat: z.number().min(18.7).max(19.6),
-  lng: z.number().min(72.6).max(73.4),
+  lat: z.number().min(INDIA_BOUNDS.south).max(INDIA_BOUNDS.north),
+  lng: z.number().min(INDIA_BOUNDS.west).max(INDIA_BOUNDS.east),
   buildingType: z.enum(["residential", "commercial", "society"]),
   footprintM2: z.number().positive(),
   suitabilityPct: z.number().min(0).max(100),
@@ -131,13 +136,18 @@ const SizingRequestSchema = z.object({
   buildingId: z.string().trim().min(1).max(120),
   buildingName: z.string().trim().min(1).max(160),
   locality: z.string().trim().min(1).max(120),
-  lat: z.number().min(18.7).max(19.6),
-  lng: z.number().min(72.6).max(73.4),
+  lat: z.number().min(INDIA_BOUNDS.south).max(INDIA_BOUNDS.north),
+  lng: z.number().min(INDIA_BOUNDS.west).max(INDIA_BOUNDS.east),
   buildingType: z.enum(["residential", "commercial", "society"]),
   levels: z.number().int().min(1).max(80),
   footprintM2: z.number().positive().max(250000),
   polygon: z
-    .array(z.tuple([z.number().min(18.7).max(19.6), z.number().min(72.6).max(73.4)]))
+    .array(
+      z.tuple([
+        z.number().min(INDIA_BOUNDS.south).max(INDIA_BOUNDS.north),
+        z.number().min(INDIA_BOUNDS.west).max(INDIA_BOUNDS.east),
+      ]),
+    )
     .max(500)
     .optional(),
   polygonVertices: z.number().int().min(3).max(500),
@@ -164,8 +174,8 @@ const PeakSunRecordSchema = z.object({
   buildingId: z.string().trim().min(1).max(120),
   buildingName: z.string().trim().min(1).max(160),
   locality: z.string().trim().min(1).max(120),
-  lat: z.number().min(18.7).max(19.6),
-  lng: z.number().min(72.6).max(73.4),
+  lat: z.number().min(INDIA_BOUNDS.south).max(INDIA_BOUNDS.north),
+  lng: z.number().min(INDIA_BOUNDS.west).max(INDIA_BOUNDS.east),
   suitabilityPct: z.number().min(0).max(100),
   levels: z.number().int().min(1).max(80),
   footprintM2: z.number().positive().max(250000),
@@ -298,9 +308,198 @@ function isWithinApiRateLimit(request: Request): boolean {
   return true;
 }
 
+function extractChatPlaceQuery(rawQuestion: string, activeBuildingName?: string): string | null {
+  const cleaned = rawQuestion
+    .replace(/["'“”‘’]/g, " ")
+    .replace(/[?!.]+$/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length < 3 || cleaned.length > 120) return null;
+
+  const lower = cleaned.toLowerCase();
+  // Skip pure general solar Q&A when no location/society intent is present
+  const pureSolarIntent =
+    /^(how|what|why|when|can|does|do|is|are|explain|compare|calculate|give|list)\b.*\b(subsidy|pm surya|net meter|inverter|battery|emi|loan|payback|savings|bill|panel|panels|watt|monsoon|tilt|dcr|apply|documents|roi|price of solar|maintenance|clean)\b/i.test(
+      cleaned,
+    ) && !/\b(in|at|near|for|of)\s+[A-Z]/i.test(cleaned);
+  if (pureSolarIntent) return null;
+
+  // Strip conversational lead-in and trailing solar words
+  const candidate = cleaned
+    .replace(
+      /^(?:please\s+)?(?:can you\s+)?(?:check|find|search|show|open|load|select|switch to|go to|jump to|look up|estimate|calculate|tell me about|what about|info on|solar for|solar at|solar in|rooftop for|rooftop of|roof of|panels for|bill for|savings for|give me|i live in|my house is in|my society is|society is|building is|for|about|in|at)\s+(?:me\s+)?(?:the\s+)?/i,
+      "",
+    )
+    .replace(
+      /\s+(?:solar|rooftop|roof|panels?|estimate|savings?|subsidy|bill|details?|info|information|please|check|map|location|area|kwh|kw|price|cost|analysis|audit)+$/gi,
+      "",
+    )
+    .replace(/\s+(?:solar|rooftop|roof)\s+(?:estimate|savings?|panel|panels|info|details?)$/i, "")
+    .trim();
+
+  if (candidate.length < 3 || candidate.length > 80) return null;
+
+  // If the user is asking about the already-active building, don't trigger a redundant lookup
+  const activeLower = (activeBuildingName ?? "").trim().toLowerCase();
+  if (
+    activeLower &&
+    (candidate.toLowerCase() === activeLower ||
+      (candidate.length >= 4 && activeLower.includes(candidate.toLowerCase())))
+  ) {
+    return null;
+  }
+
+  // Must look like a society/building/place name rather than generic solar words
+  const genericOnly = new Set([
+    "solar",
+    "panel",
+    "panels",
+    "roof",
+    "rooftop",
+    "bill",
+    "electricity",
+    "savings",
+    "saving",
+    "subsidy",
+    "inverter",
+    "battery",
+    "loan",
+    "emi",
+    "payback",
+    "roi",
+    "area",
+    "size",
+    "setup",
+    "cost",
+    "price",
+    "help",
+    "hi",
+    "hello",
+    "hey",
+    "thanks",
+    "ok",
+    "okay",
+    "yes",
+    "no",
+    "india",
+    "home",
+    "house",
+    "flat",
+    "my",
+    "this",
+    "that",
+    "building",
+    "society",
+    "audit",
+    "report",
+    "monthly",
+    "yearly",
+    "daily",
+    "how",
+    "what",
+    "why",
+    "when",
+    "where",
+    "show",
+    "check",
+    "find",
+    "open",
+    "get",
+    "tell",
+    "me",
+    "more",
+    "about",
+    "want",
+    "need",
+    "install",
+    "apply",
+  ]);
+  const words = candidate.toLowerCase().split(/\s+/).filter(Boolean);
+  const meaningful = words.filter((w) => w.length >= 2 && !genericOnly.has(w));
+  if (meaningful.length === 0) return null;
+
+  // Strong place/society keywords or city mentions
+  const hasPlaceCue =
+    /\b(garden|gardens|society|chs|coop|co-op|tower|towers|heights|residency|enclave|complex|palava|estate|estates|city|park|plaza|mall|apartment|apartments|villa|villas|arcade|avenue|court|square|centre|center|campus|hospital|school|college|hotel|colony|nagar|vihar|puram|road|rd|marg|sector|phase|dombivli|dombivali|kalyan|thane|mumbai|navi mumbai|pune|delhi|noida|gurgaon|gurugram|bengaluru|bangalore|hyderabad|chennai|kolkata|ahmedabad|surat|jaipur|lucknow|indore|nagpur|nashik|panvel|vashi|nerul|kharghar|airoli|powai|andheri|bandra|borivali|malad|kandivali|mulund|ghatkopar|chembur|dadar|worli|bhiwandi|ulhasnagar|ambernath|badlapur|mira road|vasai|virar|hinjewadi|wakad|baner|kharadi|magarpatta|hadapsar|whitefield)\b/i.test(
+      candidate,
+    );
+
+  // Trigger if query has a place/society cue, OR starts with a capital letter inside a short 1-5 word name
+  const looksLikeNamedPlace =
+    hasPlaceCue ||
+    (words.length <= 5 &&
+      words.length >= 2 &&
+      candidate
+        .split(/\s+/)
+        .some((w) => w.length >= 3 && /^[A-Z]/.test(w) && !genericOnly.has(w.toLowerCase())));
+
+  if (!looksLikeNamedPlace) return null;
+  if (lower.includes("pmsuryaghar") || lower.includes("pm surya ghar")) return null;
+  return candidate;
+}
+
+function extractAdvisorActions(
+  rawQuestion: string,
+  matchedPlaces: PlaceSearchCandidate[],
+): Array<Record<string, unknown>> {
+  const q = rawQuestion.trim().toLowerCase();
+  const actions: Array<Record<string, unknown>> = [];
+
+  const wantsMove =
+    /\b(show|open|go to|take me|fly to|jump to|locate|find|switch to|move to|pan to|zoom to|focus|see)\b/i.test(
+      q,
+    ) || /(दाखवा|उघडा|ने|जा|शोध)/.test(rawQuestion);
+  const wantsSnapshot =
+    /\b(screenshot|screen\s*shot|\bss\b|snapshot|capture|roof\s*(?:photo|pic|picture|image|view)|show\s+(?:me\s+)?my\s+(?:roof|rooftop)|take\s+(?:a\s+)?(?:pic|photo|shot|ss))\b/i.test(
+      q,
+    ) || /(स्क्रीनशॉट|फोटो|इमेज|चित्र|छत दाखवा)/.test(rawQuestion);
+  const wantsMyRoof =
+    /\b(my\s+(?:roof|rooftop|building|house|home)|this\s+(?:roof|rooftop|building)|active\s+roof)\b/i.test(
+      q,
+    ) || /(माझी छत|माझे छत|ही छत|माझी इमारत)/.test(rawQuestion);
+  const wantsZoomIn =
+    /\b(zoom\s*in|closer|get\s+closer|zoom\s+closer)\b/i.test(q) || /(झूम इन|जवळ)/.test(rawQuestion);
+  const wantsZoomOut =
+    /\b(zoom\s*out|wider|farther|further)\b/i.test(q) || /(झूम आउट|दूर)/.test(rawQuestion);
+  const wantsAutoMark =
+    /\b(auto[\s-]*mark|auto[\s-]*detect|detect\s+(?:my\s+)?roof|trace\s+(?:my\s+)?roof|mark\s+(?:my\s+)?roof|sam\s*2)\b/i.test(
+      q,
+    ) || /(ऑटो[\s-]*मार्क|छत मार्क|आकृती शोध)/.test(rawQuestion);
+  const wants3d = /\b(3d\s*view|turn\s+on\s+3d|enable\s+3d|tilt\s+(?:the\s+)?map|in\s+3d)\b/i.test(
+    q,
+  );
+  const wants2d =
+    /\b(2d\s*view|turn\s+off\s+3d|disable\s+3d|flat\s+view|top\s+view|in\s+2d)\b/i.test(q);
+  const wantsSatellite = /\b(satellite\s*(?:view|map)?)\b/i.test(q);
+  const wantsHybrid = /\b(hybrid\s*(?:view|map)?)\b/i.test(q);
+  const wantsRoadmap = /\b(road\s*map|street\s*(?:view|map)|normal\s+map)\b/i.test(q);
+
+  if (matchedPlaces.length > 0) {
+    actions.push({ type: "fly_to_place", place: matchedPlaces[0]! });
+  } else if ((wantsMove || wantsSnapshot) && wantsMyRoof) {
+    actions.push({ type: "focus_active_roof" });
+  } else if (wantsMove && /\b(roof|rooftop)\b/i.test(q) && !wantsZoomOut) {
+    actions.push({ type: "focus_active_roof" });
+  }
+
+  if (wantsZoomIn) actions.push({ type: "zoom_in" });
+  if (wantsZoomOut) actions.push({ type: "zoom_out" });
+  if (wants3d) actions.push({ type: "set_3d", enabled: true });
+  else if (wants2d) actions.push({ type: "set_3d", enabled: false });
+  if (wantsSatellite) actions.push({ type: "set_map_type", mapType: "satellite" });
+  else if (wantsHybrid) actions.push({ type: "set_map_type", mapType: "hybrid" });
+  else if (wantsRoadmap) actions.push({ type: "set_map_type", mapType: "roadmap" });
+  if (wantsAutoMark) actions.push({ type: "auto_mark_roof" });
+  if (wantsSnapshot) actions.push({ type: "capture_snapshot" });
+
+  return actions;
+}
+
 function buildAdvisorSystemPrompt(
   lang: "en" | "mr",
   context?: z.infer<typeof AdvisorContextSchema>,
+  foundPlaces?: PlaceSearchCandidate[],
+  emittedActions?: Array<Record<string, unknown>>,
 ): string {
   const langRule =
     lang === "mr"
@@ -309,31 +508,73 @@ function buildAdvisorSystemPrompt(
 
   const dataBlock = context
     ? [
-        `Active property metrics in SunRoof Thane:`,
+        `Active property metrics:`,
         `- Building: ${context.buildingName} (${context.locality}, ${context.buildingType})`,
         `- Roof footprint: ${Math.round(context.footprintM2)} m² | Usable roof (${Math.round(context.usablePct)}%): ${Math.round(context.usableAreaM2)} m² | Suitability: ${Math.round(context.suitabilityPct)}%`,
         `- Geometric panel fit: ${context.panels} panels (${context.panelWatt ?? 550}W, 2.28m×1.13m each${context.fittedPanels !== undefined ? `, ${context.fittedPanels} physically placed inside polygon` : ""}${context.roofAxisDeg !== undefined ? `, roof axis ${context.roofAxisDeg}°` : ""})`,
         `- System size: ${context.systemKw.toFixed(1)} kW${context.recommendedInverterKw ? ` | Suggested inverter: ${context.recommendedInverterKw} kVA` : ""}`,
-        `- Irradiance source: ${context.isCalibrated ? `Measured Open-Meteo ${context.yearLabel ?? "2025"} solar archive (${Math.round(context.effectiveIrradiance ?? 1830)} kWh/m²/yr, PR ${(context.effectivePr ?? 0.76).toFixed(2)}${context.sunshineHoursPerYear ? `, ${Math.round(context.sunshineHoursPerYear)} sunshine hrs/yr` : ""}${context.meanTempC !== undefined ? `, ${context.meanTempC.toFixed(1)}°C mean` : ""})` : `Standard Thane baseline (${Math.round(context.effectiveIrradiance ?? 1400)} kWh/kW × PR ${(context.effectivePr ?? 0.78).toFixed(2)})`}`,
+        `- Irradiance source: ${context.isCalibrated ? `Measured Open-Meteo ${context.yearLabel ?? "2025"} solar archive (${Math.round(context.effectiveIrradiance ?? 1830)} kWh/m²/yr, PR ${(context.effectivePr ?? 0.76).toFixed(2)}${context.sunshineHoursPerYear ? `, ${Math.round(context.sunshineHoursPerYear)} sunshine hrs/yr` : ""}${context.meanTempC !== undefined ? `, ${context.meanTempC.toFixed(1)}°C mean` : ""})` : `Standard India baseline (${Math.round(context.effectiveIrradiance ?? 1400)} kWh/kW × PR ${(context.effectivePr ?? 0.78).toFixed(2)})`}`,
         `- Electricity output: ${Math.round(context.yearlyKwh)} kWh/year (~${(context.dailyKwh ?? context.yearlyKwh / 365).toFixed(1)} kWh/day, ~${(context.perPanelDailyKwh ?? 2.1).toFixed(2)} kWh/panel/day)`,
         `- Bill & Savings: Monthly bill ₹${Math.round(context.monthlyBillInr)} (tariff ₹${context.tariffInrPerKwh}/kWh) | ${Math.round(context.billCoverPct)}% bill covered | Annual savings ₹${Math.round(context.annualSavingsInr)}`,
         `- Financials: Gross ₹${Math.round(context.grossCostInr)} | Subsidy ₹${Math.round(context.subsidyInr)} | Net ₹${Math.round(context.netCostInr)} | Payback ${context.paybackYears.toFixed(1)} yrs | 25-yr net ₹${Math.round(context.net25YearInr)}`,
-        `- Subsidy eligibility: ${context.buildingType === "commercial" ? "Commercial (₹0 central PM Surya Ghar subsidy)" : `Eligible up to ${(context.subsidyEligibleKw ?? Math.min(context.systemKw, context.buildingType === "society" ? 500 : 3)).toFixed(1)} kW (${context.dcrRequired === false ? "check DCR rule" : "DCR Made-in-India panels required"})`}${context.estimatedSanctionedLoadKw ? ` | Est. MSEDCL load ~${context.estimatedSanctionedLoadKw.toFixed(1)} kW` : ""}`,
+        `- Subsidy eligibility: ${context.buildingType === "commercial" ? "Commercial (₹0 central PM Surya Ghar subsidy)" : `Eligible up to ${(context.subsidyEligibleKw ?? Math.min(context.systemKw, context.buildingType === "society" ? 500 : 3)).toFixed(1)} kW (${context.dcrRequired === false ? "check DCR rule" : "DCR Made-in-India panels required"})`}${context.estimatedSanctionedLoadKw ? ` | Est. sanctioned load ~${context.estimatedSanctionedLoadKw.toFixed(1)} kW` : ""}`,
       ].join("\n")
-    : "General Thane, Maharashtra rooftop solar context (MSEDCL net metering, PM Surya Ghar subsidy, Konkan monsoon).";
+    : "General India rooftop solar context (state DISCOM net metering, PM Surya Ghar Muft Bijli Yojana subsidy, local monsoon/climate).";
+
+  const placesBlock =
+    foundPlaces && foundPlaces.length > 0
+      ? [
+          "",
+          "LIVE INDIA MAP LOOKUP RESULTS (we automatically flew the map to result #1 and attached all matches as clickable buttons below!):",
+          ...foundPlaces.map(
+            (p, idx) =>
+              `${idx + 1}. ${p.name} — ${p.address} (${p.type}, ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)})`,
+          ),
+          "IMPORTANT: Confirm we automatically moved the map to the top match right now so they can inspect its rooftop solar estimate immediately, and mention they can pick another card below if they meant a different branch/tower (don't talk about real-estate flat prices or say you lack a database!).",
+        ].join("\n")
+      : "";
+
+  const actionsBlock =
+    emittedActions && emittedActions.length > 0
+      ? (() => {
+          const labels = emittedActions.map((a) => {
+            const kind = String(a["type"]);
+            if (kind === "fly_to_place") return "moved the map to the matched building";
+            if (kind === "focus_active_roof") return "zoomed the map onto the active rooftop";
+            if (kind === "zoom_in") return "zoomed the map in";
+            if (kind === "zoom_out") return "zoomed the map out";
+            if (kind === "auto_mark_roof") return "triggered rooftop outline auto-marking";
+            if (kind === "set_3d") return a["enabled"] ? "turned on 3D view" : "turned on 2D view";
+            if (kind === "set_map_type") return `switched map to ${String(a["mapType"])} view`;
+            if (kind === "capture_snapshot")
+              return "captured a downloadable rooftop satellite screenshot shown right below";
+            return kind;
+          });
+          return [
+            "",
+            `APP ACTIONS ACTUALLY TRIGGERED FOR THIS MESSAGE: ${labels.join(", ")}.`,
+            "Confirm ONLY those exact actions naturally in one short sentence (never claim you did an action not listed above, and never say you cannot control the map or take screenshots!).",
+          ].join("\n");
+        })()
+      : "";
 
   return [
-    "You are the SunRoof Thane Solar Engineering & Subsidy Advisor.",
+    "You are Sunny, a friendly, everyday rooftop solar helper for homes, societies, and commercial buildings ALL ACROSS INDIA.",
     langRule,
-    "Rules:",
-    "- Show clear calculation reasoning using ONLY the exact numbers provided below (never invent conflicting areas or costs).",
-    "- Explain *why* panels fit where they do (19.2°N Thane latitude -> ~18–20° South-facing tilt, parapet setback, row spacing) and *how* electricity is generated per day/month.",
-    "- When users ask how to apply for PM Surya Ghar subsidy or visit the government website, ALWAYS give the official portal URL https://pmsuryaghar.gov.in/ and remind them to verify the .gov.in domain before sharing OTP or bank details.",
-    "- Give clear Maharashtra / MSEDCL Thane steps: (1) Register at https://pmsuryaghar.gov.in/ with State: Maharashtra, DISCOM: MSEDCL, 12-digit consumer number, mobile & email; (2) Apply for rooftop solar & get technical feasibility approval; (3) Select an empaneled vendor & install DCR (Made in India) modules; (4) Submit plant details & apply for MSEDCL net meter inspection/commissioning; (5) Upload cancelled cheque/bank details on the portal for DBT subsidy credit (Residential: ₹30,000/kW first 2 kW + ₹18,000 for 3rd kW, cap ₹78,000; Housing Society GHS/RWA common meter: ₹18,000/kW up to 500 kW; Commercial: ₹0 central subsidy — note net metering & CA advice on accelerated depreciation). Mention required docs: latest MSEDCL bill, Aadhaar/ID, property proof, bank passbook/cancelled cheque. Note estimates require site survey & confirming latest portal rules.",
-    "- When asked about ROI, Cash vs Solar Loan (EMI), explain payback, monthly savings vs EMI cashflow, and total 25-yr net profit clearly.",
-    "- Keep answers concise, structured, and directly useful (under 240 words unless asked for detailed steps). No raw HTML.",
+    "Tone & Formatting Rules:",
+    "- Write like a warm, helpful human chatting naturally — use simple everyday words, short sentences, and avoid stiff engineering jargon unless the user asks for technical details.",
+    "- NEVER use markdown headings like #, ##, or ###, and never use horizontal lines like ---. Use short plain paragraphs or simple 1. 2. 3. steps when listing actions.",
+    "- Stick strictly to the exact numbers provided below (never invent conflicting areas, costs, or savings).",
+    "- Keep replies short, friendly, and easy to scan (under ~160 words unless the user asks for full step-by-step help). No raw HTML.",
+    "- You CAN control the map (fly to buildings, zoom in/out, switch 2D/3D & satellite/hybrid/roadmap, auto-mark roof outlines) and capture downloadable rooftop satellite screenshots right inside chat!",
+    "- This app works across ALL of India — NOT just Thane! If the user mentions another building or housing society name (like Runwal Garden Dombivli, Magarpatta City Pune, etc.), NEVER say 'I don't have access to real estate databases' or talk about flat prices. Instead treat it as a rooftop solar check: point them to the matching map button below (if found), or invite them to search it in the map search bar or tap its roof directly on the map.",
+    "- When users ask how to apply for PM Surya Ghar subsidy or visit the government website, ALWAYS share the official portal URL https://pmsuryaghar.gov.in/ and remind them to check the .gov.in domain before sharing OTP or bank details.",
+    "- Keep PM Surya Ghar steps simple and state-friendly (e.g. MSEDCL in Maharashtra, BESCOM in Karnataka, TPDDL/BRPL in Delhi, TANGEDCO in Tamil Nadu, etc.): (1) Sign up at https://pmsuryaghar.gov.in/ with your State, electricity board, and consumer number; (2) Apply and wait for quick approval; (3) Pick an approved installer and install Made-in-India (DCR) panels; (4) Submit details for net meter check; (5) Upload your bank/cancelled cheque to get subsidy directly (Homes: ₹30,000/kW first 2 kW + ₹18,000 for 3rd kW, cap ₹78,000; Housing Societies: ₹18,000/kW up to 500 kW; Commercial: ₹0 central subsidy, though net metering & tax benefits still help). Mention keeping ready your latest electricity bill, Aadhaar/ID, property proof, and cancelled cheque/passbook.",
+    "- When asked about ROI, Cash vs Loan (EMI), explain payback, monthly bill savings vs EMI, and 25-year profit simply and clearly.",
     "",
     dataBlock,
+    placesBlock,
+    actionsBlock,
   ].join("\n");
 }
 
@@ -707,8 +948,8 @@ async function fetchWikipediaSummary(
   query: string,
 ): Promise<{ title: string; extract: string } | null> {
   const clean = query.replace(/\(.*\)/g, "").trim();
-  if (clean.length < 3 || /^Thane Roof #/i.test(clean)) return null;
-  const searchUrl = `${WIKIPEDIA_API_URL}?action=query&list=search&srsearch=${encodeURIComponent(`${clean} Thane`)}&srlimit=1&format=json`;
+  if (clean.length < 3 || /^(Thane|Solar) Roof #/i.test(clean)) return null;
+  const searchUrl = `${WIKIPEDIA_API_URL}?action=query&list=search&srsearch=${encodeURIComponent(`${clean} India`)}&srlimit=1&format=json`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
   try {
@@ -808,8 +1049,24 @@ async function handleSolarAdvisorStream(request: Request): Promise<Response> {
   }
 
   const { question, lang, history, context } = parsed.data;
+  const placeQuery = extractChatPlaceQuery(question, context?.buildingName);
+  let matchedPlaces: PlaceSearchCandidate[] = [];
+  if (placeQuery) {
+    try {
+      const result = await Promise.race([
+        searchFreeIndiaPlaces(placeQuery),
+        new Promise<PlaceSearchCandidate[]>((resolve) => setTimeout(() => resolve([]), 6500)),
+      ]);
+      matchedPlaces = result.slice(0, 4);
+    } catch {
+      matchedPlaces = [];
+    }
+  }
+
+  const actions = extractAdvisorActions(question, matchedPlaces);
+
   const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
-    { role: "system", content: buildAdvisorSystemPrompt(lang, context) },
+    { role: "system", content: buildAdvisorSystemPrompt(lang, context, matchedPlaces, actions) },
     ...(history ?? []).map((m) => ({ role: m.role, content: m.content })),
     { role: "user", content: question },
   ];
@@ -821,6 +1078,13 @@ async function handleSolarAdvisorStream(request: Request): Promise<Response> {
       const sendEvent = (payload: Record<string, unknown>) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
       };
+
+      if (matchedPlaces.length > 0) {
+        sendEvent({ places: matchedPlaces });
+      }
+      if (actions.length > 0) {
+        sendEvent({ actions });
+      }
 
       let succeeded = false;
       for (const model of [PRIMARY_MODEL, FALLBACK_MODEL]) {
@@ -984,12 +1248,12 @@ async function handleSolarResearch(request: Request): Promise<Response> {
       `Geometric panel placement: ${d.fittedPanels} physically fitted ${d.panelWatt ?? 550}W panels (target ${d.panels} panels = ${d.systemKw.toFixed(1)} kW)`,
       cal
         ? `Past-year 2025 Open-Meteo measured solar report at (${d.lat.toFixed(4)}, ${d.lng.toFixed(4)}): Annual GHI ${cal.annualGhiKwhM2} kWh/m², ${cal.sunshineHoursPerYear} sunshine hours, mean temp ${cal.meanTempC}°C, thermal PR ${cal.tempDeratedPr}, Peak month ${monthsEn[meteo!.peakMonthIdx]}, Monsoon low ${monthsEn[meteo!.lowMonthIdx]}. Calibrated yield = ${calibratedYearlyKwh} kWh/yr (${calibratedDailyKwh} kWh/day).`
-        : "Past-year solar archive unavailable; using Thane baseline 1400 kWh/kW.",
+        : "Past-year solar archive unavailable; using India baseline 1400 kWh/kW.",
       `Financials: Monthly bill ₹${Math.round(d.monthlyBillInr)} | Tariff ₹${d.tariffInrPerKwh}/kWh | Subsidy ₹${Math.round(d.subsidyInr)} | Net cost ₹${Math.round(d.netCostInr)}.`,
       "",
       langInstruction,
       "Give a crisp 4-bullet engineering & financial verification covering:",
-      "1. Exact roof panel placement & tilt angle for Thane (19.2°N)",
+      `1. Exact roof panel placement & optimal tilt angle for ${d.locality}, India (${d.lat.toFixed(1)}°N)`,
       "2. Electricity math (daily kWh, per-panel output, summer vs monsoon)",
       "3. Past-year solar data check & bill impact",
       "4. Inverter sizing & next step on site.",
@@ -1001,7 +1265,7 @@ async function handleSolarResearch(request: Request): Promise<Response> {
       {
         role: "system",
         content:
-          "You are SunRoof Thane's solar audit AI. Be factual, concise, and stick strictly to the supplied measurements.",
+          "You are SunRoof's India-wide solar audit AI. Be factual, concise, and stick strictly to the supplied measurements.",
       },
       { role: "user", content: prompt },
     ]);
@@ -1067,11 +1331,11 @@ async function handleSolarSizing(request: Request): Promise<Response> {
       : "Write obstaclesNote, loadProfile, and reasoning in concise, factual English.";
 
   const systemPrompt = [
-    "You are SunRoof Thane's Senior Solar Structural, MSEDCL Tariff & PM Surya Ghar Engineer.",
-    "Evaluate rooftop solar capacity for a Thane, Maharashtra (19.2°N) building using these strict engineering rules:",
-    "1. STRICT GEOMETRIC ROOF GUARDRAIL: NEVER recommend more panels than allowed by the usable obstacle-free polygon ceiling (540–550Wp module ~4.3 m²/panel incl. 19° South tilt shadow gap, parapet setbacks, lift shafts, overhead RCC water tanks, staircase headroom). Deduct extra usable % if taller neighboring high-rises cast shade.",
-    "2. MSEDCL TARIFF & SANCTIONED LOAD RULES: Ground demand in MSEDCL LT-I Residential (slab ₹4.7–₹11.8/kWh), Society Common-Area Meter (~₹9.5–₹10.5/kWh for lifts, water pumps, corridor lighting — NOT private apartments), or LT-II Commercial (~₹12.5–₹14.5/kWh). Under MERC Net-Metering rules, installed solar kW should normally stay within the building's MSEDCL Sanctioned Load (kW) unless explicitly flagging a load extension; excess exports earn APPC (~₹3/kWh), not full retail tariff.",
-    "3. THANE COASTAL WEATHER DERATING (PVsyst/PVWatts): Account for 10–15% real losses (Jun–Sep Konkan monsoon clouds, construction dust soiling, coastal humidity, and Mar–May high cell temperature voltage drop -> PR ~0.70–0.74, ~1,260–1,350 kWh/kW/yr).",
+    "You are SunRoof's Senior Solar Structural, State DISCOM Tariff & PM Surya Ghar Engineer for India.",
+    `Evaluate rooftop solar capacity for a building in ${d.locality}, India (${d.lat.toFixed(1)}°N) using these strict engineering rules:`,
+    `1. STRICT GEOMETRIC ROOF GUARDRAIL: NEVER recommend more panels than allowed by the usable obstacle-free polygon ceiling (540–550Wp module ~4.3 m²/panel incl. ${Math.round(d.lat)}° South tilt shadow gap, parapet setbacks, lift shafts, overhead RCC water tanks, staircase headroom). Deduct extra usable % if taller neighboring high-rises cast shade.`,
+    "2. DISCOM TARIFF & SANCTIONED LOAD RULES: Ground demand in the applicable Indian state DISCOM LT Residential, Society Common-Area Meter (lifts, water pumps, corridor lighting — NOT private apartments), or LT Commercial tariff. Under net-metering rules, installed solar kW should normally stay within the building's Sanctioned Load (kW) unless explicitly flagging a load extension; excess exports earn APPC/feed-in rates, not full retail tariff.",
+    "3. INDIA WEATHER DERATING (PVsyst/PVWatts): Account for 10–15% real losses (monsoon clouds, dust soiling, humidity, and summer cell temperature voltage drop).",
     "4. PM SURYA GHAR CFA & DCR COMPLIANCE: Residential CFA = ₹30,000/kW first 2 kW + ₹18,000 for 3rd kW (cap ₹78,000); Group Housing Societies (GHS/RWA) CFA = ₹18,000/kW up to 500 kW for common facilities — BOTH require DCR (Domestic Content Requirement) panels. Commercial receives ₹0 central subsidy.",
     langRule,
     "Return ONLY one compact valid JSON object (keep all string values concise, under 180 characters each) with exact keys:",
@@ -1084,12 +1348,12 @@ async function handleSolarSizing(request: Request): Promise<Response> {
       : `Nearby 3D OSM check: No taller buildings mapped within 75m (${d.levels} floors)`;
 
   const userPrompt = [
-    `Building: ${d.buildingName} (${d.locality}, Thane)`,
+    `Building: ${d.buildingName} (${d.locality}, India)`,
     `Category: ${d.buildingType} | Floors: ${d.levels} | Gross Roof Footprint: ${Math.round(d.footprintM2)} m² (${d.polygonVertices} polygon vertices, roof axis ${d.roofAxisDeg}°)`,
     shadeSummary,
     `HARD PHYSICAL ROOF CEILING: At current usable roof, max physical capacity is ${d.physicalMaxPanels} × ${d.panelWatt}W panels (${((d.physicalMaxPanels * d.panelWatt) / 1000).toFixed(1)} kW). NEVER exceed the usable-area panel cap!`,
-    `Thane Coastal PVsyst Yield (2025 Open-Meteo GHI ${irradiance} kWh/m², humidity ${meteo?.meanHumidityPct ?? 74}%, derated PR ${pr}): ~${kwhPerPanelYr} kWh/panel/year.`,
-    `MSEDCL Tariff: ₹${d.tariffInrPerKwh}/kWh | Baseline bill ~₹${Math.round(d.baselineMonthlyBillInr)}/mo | Estimated MSEDCL sanctioned load: ~${baseSanctionedLoadKw} kW.`,
+    `Local PVsyst Yield (2025 Open-Meteo GHI ${irradiance} kWh/m², humidity ${meteo?.meanHumidityPct ?? 70}%, derated PR ${pr}): ~${kwhPerPanelYr} kWh/panel/year.`,
+    `Tariff: ₹${d.tariffInrPerKwh}/kWh | Baseline bill ~₹${Math.round(d.baselineMonthlyBillInr)}/mo | Estimated sanctioned load: ~${baseSanctionedLoadKw} kW.`,
     `Return JSON with realistic usableRoofPct (20..70), sanctionedLoadKw, nonzero estimatedMonthlyBillInr, and integer recommendedPanels strictly <= physical capacity at your chosen usableRoofPct.`,
   ].join("\n");
 
@@ -1248,7 +1512,7 @@ async function callGroqSolarResearch(
             role: "system",
             content:
               `${systemPrompt}\n` +
-              "If helpful, run browser_search once for Thane solar irradiance / current month weather. " +
+              "If helpful, run browser_search once for local solar irradiance / current month weather at this Indian location. " +
               "Then respond ONLY in plain labeled lines (never write JSON or code blocks):\n" +
               "HEADLINE: <short title>\n" +
               "SUMMARY: <2 crisp sentences combining the 1-year record and local roof potential>\n" +
@@ -1378,13 +1642,13 @@ async function handlePeakSunRecord(request: Request): Promise<Response> {
 
   if (apiKey) {
     const systemPrompt = [
-      "You are SunRoof Thane's Solar Irradiance & Site Shade AI Researcher.",
+      "You are SunRoof's India-wide Solar Irradiance & Site Shade AI Researcher.",
       langRule,
       "Assess how much peak sun vs neighborhood/parapet shading this building receives right now in the current month AND across its 1-year archive.",
     ].join("\n");
 
     const userPrompt = [
-      `Building: ${d.buildingName} (${d.locality}, Thane, ${d.lat.toFixed(4)}, ${d.lng.toFixed(4)})`,
+      `Building: ${d.buildingName} (${d.locality}, India, ${d.lat.toFixed(4)}, ${d.lng.toFixed(4)})`,
       osmAddress ? `Verified address: ${osmAddress}` : "",
       `Structure: ${d.levels} floors, ${Math.round(d.footprintM2)} m² footprint, roof suitability ${Math.round(d.suitabilityPct)}%`,
       `1-Year Rolling Record: ${effectiveAnnual} kWh/m²/yr, Peak Day ${effectivePeakDay} kWh/m² on ${meteo?.peakDate ?? "Mar–May"}, ${meteo?.sunnyDaysCount ?? 165} peak sun days/yr, Peak window ${meteo?.peakMonthsLabel ?? "Mar–May"}, Mean ${meteo?.meanTempC ?? 27.4}°C.`,
@@ -1448,8 +1712,8 @@ async function handlePeakSunRecord(request: Request): Promise<Response> {
 const SolarSourcesRequestSchema = z.object({
   buildingId: z.string().trim().min(1).max(120),
   buildingName: z.string().trim().min(1).max(160),
-  lat: z.number().min(18.7).max(19.6),
-  lng: z.number().min(72.6).max(73.4),
+  lat: z.number().min(INDIA_BOUNDS.south).max(INDIA_BOUNDS.north),
+  lng: z.number().min(INDIA_BOUNDS.west).max(INDIA_BOUNDS.east),
   buildingType: z.enum(["residential", "commercial", "society"]),
   tiltDeg: z.number().min(0).max(45).default(19),
   orientation: z.enum(["south", "east-west", "north"]).default("south"),
@@ -1575,7 +1839,7 @@ async function fetchGoogleSolarStatus(
         status: "unavailable",
         reason:
           res.status === 404
-            ? "Google Solar DSM coverage not yet published at this Thane coordinate."
+            ? "Google Solar DSM coverage not yet published at this Indian coordinate."
             : `Google Solar API returned HTTP ${res.status}; using OSM + PVGIS + ISRO VEDAS fallback.`,
       };
     }
@@ -2202,8 +2466,8 @@ async function handleBillCalculator(request: Request): Promise<Response> {
       : "Write headline, summary, and nextStep in crisp, plain, homeowner-friendly English with ₹ currency.";
 
   const systemPrompt = [
-    "You are SunRoof Thane's AI Bill & Savings Advisor.",
-    "A user entered their current monthly electricity bill amount to see what happens if they install rooftop solar on their building in Thane, Maharashtra.",
+    "You are SunRoof's India-wide AI Bill & Savings Advisor.",
+    `A user entered their current monthly electricity bill amount to see what happens if they install rooftop solar on their building in ${d.locality}, India.`,
     "STRICT RULE: Use ONLY the exact numbers provided below. Never invent new panel counts, kW sizes, costs, or savings.",
     langRule,
     "Return ONLY one valid JSON object with exact keys:",
@@ -2258,8 +2522,8 @@ async function handleBillCalculator(request: Request): Promise<Response> {
 const PlacePhotosRequestSchema = z.object({
   name: z.string().trim().min(1).max(160),
   locality: z.string().trim().max(120).optional(),
-  lat: z.number().min(18.7).max(19.6),
-  lng: z.number().min(72.6).max(73.4),
+  lat: z.number().min(INDIA_BOUNDS.south).max(INDIA_BOUNDS.north),
+  lng: z.number().min(INDIA_BOUNDS.west).max(INDIA_BOUNDS.east),
 });
 
 interface PlacePhotoPayload {
@@ -2327,8 +2591,8 @@ async function fetchFreePlacePhotos(
   name: string,
   locality?: string,
 ): Promise<{ photos: PlacePhotoPayload[]; sourceUri?: string }> {
-  const cleanName = name.replace(/^Thane Roof #\d+$/i, "").trim();
-  const queryText = cleanName ? `${cleanName} Thane` : `${locality ?? ""} Thane`.trim();
+  const cleanName = name.replace(/^(Thane|Solar) Roof #\d+$/i, "").trim();
+  const queryText = [cleanName, locality, "India"].filter(Boolean).join(" ").trim();
   if (!queryText) return { photos: [] };
 
   const controller = new AbortController();
@@ -2496,7 +2760,7 @@ async function handlePlacePhotos(request: Request): Promise<Response> {
 
   const d = parsed.data;
   const mapsSearchUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-    [d.name, d.locality, "Thane"].filter(Boolean).join(", "),
+    [d.name, d.locality, "India"].filter(Boolean).join(", "),
   )}`;
 
   const apiKey =
@@ -2504,7 +2768,7 @@ async function handlePlacePhotos(request: Request): Promise<Response> {
     (await resolveEnvKey("VITE_GOOGLE_MAPS_API_KEY"));
 
   if (apiKey && Date.now() >= googlePlacesBlockedUntil) {
-    const textQuery = [d.name, d.locality, "Thane"].filter(Boolean).join(", ");
+    const textQuery = [d.name, d.locality, "India"].filter(Boolean).join(", ");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
@@ -2680,9 +2944,8 @@ function candidateHasAnyDistinctiveWord(query: string, candidateText: string): b
   return distinct.some((tok) => hay.includes(tok));
 }
 
-async function searchPhotonArcgisThane(query: string): Promise<PlaceSearchCandidate[]> {
+async function searchPhotonArcgisIndia(query: string): Promise<PlaceSearchCandidate[]> {
   const cleanQ = query.trim();
-  const withThane = /\bthane\b/i.test(cleanQ) ? cleanQ : `${cleanQ}, Thane`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   const out: PlaceSearchCandidate[] = [];
@@ -2691,20 +2954,17 @@ async function searchPhotonArcgisThane(query: string): Promise<PlaceSearchCandid
     const photonUrl =
       "https://photon.komoot.io/api/?" +
       new URLSearchParams({
-        q: withThane,
-        lat: "19.2183",
-        lon: "72.9781",
-        bbox: `${THANE_BOUNDS.west},${THANE_BOUNDS.south},${THANE_BOUNDS.east},${THANE_BOUNDS.north}`,
+        q: cleanQ,
+        bbox: `${INDIA_BOUNDS.west},${INDIA_BOUNDS.south},${INDIA_BOUNDS.east},${INDIA_BOUNDS.north}`,
         limit: "8",
       });
 
     const arcgisUrl =
       "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?" +
       new URLSearchParams({
-        SingleLine: `${withThane}, Maharashtra`,
-        searchExtent: `${THANE_BOUNDS.west},${THANE_BOUNDS.south},${THANE_BOUNDS.east},${THANE_BOUNDS.north}`,
-        location: "72.9781,19.2183",
-        maxLocations: "6",
+        SingleLine: cleanQ,
+        sourceCountry: "IND",
+        maxLocations: "8",
         outFields: "PlaceName,Place_addr,Type,Addr_type",
         f: "json",
       });
@@ -2729,6 +2989,7 @@ async function searchPhotonArcgisThane(query: string): Promise<PlaceSearchCandid
             street?: string;
             district?: string;
             city?: string;
+            state?: string;
             osm_key?: string;
             osm_value?: string;
           };
@@ -2739,10 +3000,8 @@ async function searchPhotonArcgisThane(query: string): Promise<PlaceSearchCandid
         const p = f.properties;
         if (!coords || !p?.name) continue;
         const [lng, lat] = coords;
-        const address = [p.street, p.district, p.city ?? "Thane", "Maharashtra"]
-          .filter(Boolean)
-          .join(", ");
-        if (!isInsideThaneCity(lat, lng, address)) continue;
+        const address = [p.street, p.district, p.city, p.state, "India"].filter(Boolean).join(", ");
+        if (!isInsideIndia(lat, lng)) continue;
         out.push({
           id: `photon-${p.osm_type ?? "x"}-${p.osm_id ?? `${lat.toFixed(5)}-${lng.toFixed(5)}`}`,
           name: p.name.trim(),
@@ -2774,13 +3033,12 @@ async function searchPhotonArcgisThane(query: string): Promise<PlaceSearchCandid
         const addrType = c.attributes?.Addr_type ?? "";
         const typeLabel = c.attributes?.Type ?? "";
         const placeName = c.attributes?.PlaceName?.trim() || c.address?.trim() || "";
-        const fullAddr =
-          c.attributes?.Place_addr?.trim() || c.address?.trim() || "Thane, Maharashtra";
+        const fullAddr = c.attributes?.Place_addr?.trim() || c.address?.trim() || "India";
         if (typeof lat !== "number" || typeof lng !== "number" || !placeName) continue;
-        if ((c.score ?? 0) < 78) continue;
-        if (/^(Locality|Subregion|Region|Country)$/i.test(addrType)) continue;
-        if (/^(City|County|State|Country)$/i.test(typeLabel)) continue;
-        if (!isInsideThaneCity(lat, lng, fullAddr)) continue;
+        if ((c.score ?? 0) < 75) continue;
+        if (/^(Subregion|Region|Country)$/i.test(addrType)) continue;
+        if (/^(County|State|Country)$/i.test(typeLabel)) continue;
+        if (!isInsideIndia(lat, lng)) continue;
         out.push({
           id: `arcgis-${lat.toFixed(5)}-${lng.toFixed(5)}`,
           name: placeName,
@@ -2815,7 +3073,7 @@ const GroqPlaceMatchesSchema = z.object({
     .max(5),
 });
 
-async function resolveThanePlacesViaGroqSearch(query: string): Promise<PlaceSearchCandidate[]> {
+async function resolveIndiaPlacesViaGroqSearch(query: string): Promise<PlaceSearchCandidate[]> {
   const groqKey = await resolveGroqApiKey();
   if (!groqKey) return [];
 
@@ -2839,13 +3097,13 @@ async function resolveThanePlacesViaGroqSearch(query: string): Promise<PlaceSear
           {
             role: "system",
             content:
-              "Use browser_search to verify the exact building, mall, office tower, or housing society strictly inside Thane Municipal Corporation limits, Maharashtra, India (exclude Airoli, Mulund, Bhiwandi, Kalyan). " +
-              "Find its exact street address (e.g. LBS Marg, Gokul Nagar, Panch Pakhadi, Wagle Estate, Ghodbunder Road) and accurate latitude/longitude. " +
-              'Reply ONLY valid JSON: {"matches":[{"name":"official name","address":"street, locality, Thane","streetLandmark":"road or circle in Thane","lat":number,"lng":number,"type":"commercial|society|residential"}]}',
+              "Use browser_search to verify the exact building, mall, office tower, housing society, home, or landmark anywhere in India. " +
+              "Find its exact street address, city, state, and accurate latitude/longitude. " +
+              'Reply ONLY valid JSON: {"matches":[{"name":"official name","address":"street, locality, city, state","streetLandmark":"road or area in city","lat":number,"lng":number,"type":"commercial|society|residential"}]}',
           },
           {
             role: "user",
-            content: /\bthane\b/i.test(query) ? query : `${query} Thane`,
+            content: /\bindia\b/i.test(query) ? query : `${query}, India`,
           },
         ],
       }),
@@ -2864,14 +3122,14 @@ async function resolveThanePlacesViaGroqSearch(query: string): Promise<PlaceSear
     for (const m of parsed.data.matches) {
       let lat = m.lat;
       let lng = m.lng;
-      if (!isInsideThaneCity(lat, lng, m.address) && m.streetLandmark) {
-        const fallback = await searchPhotonArcgisThane(m.streetLandmark);
+      if (!isInsideIndia(lat, lng) && m.streetLandmark) {
+        const fallback = await searchPhotonArcgisIndia(m.streetLandmark);
         if (fallback[0]) {
           lat = fallback[0].lat;
           lng = fallback[0].lng;
         }
       }
-      if (!isInsideThaneCity(lat, lng, m.address)) continue;
+      if (!isInsideIndia(lat, lng)) continue;
       out.push({
         id: `web-${lat.toFixed(5)}-${lng.toFixed(5)}`,
         name: m.name,
@@ -2902,14 +3160,14 @@ function dedupePlaceCandidates(items: PlaceSearchCandidate[]): PlaceSearchCandid
   return kept.slice(0, 8);
 }
 
-async function searchFreeThanePlaces(query: string): Promise<PlaceSearchCandidate[]> {
+async function searchFreeIndiaPlaces(query: string): Promise<PlaceSearchCandidate[]> {
   const cacheKey = query.trim().toLowerCase();
   const cached = FREE_SEARCH_CACHE.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.places;
   }
 
-  const geoHits = await searchPhotonArcgisThane(query);
+  const geoHits = await searchPhotonArcgisIndia(query);
   const relevantGeoHits = geoHits.filter((g) =>
     candidateHasAnyDistinctiveWord(query, `${g.name} ${g.address}`),
   );
@@ -2919,7 +3177,7 @@ async function searchFreeThanePlaces(query: string): Promise<PlaceSearchCandidat
 
   let merged = [...exactGeoHits, ...relevantGeoHits];
   if (exactGeoHits.length < 2 && query.trim().length >= 3) {
-    const webHits = await resolveThanePlacesViaGroqSearch(query);
+    const webHits = await resolveIndiaPlacesViaGroqSearch(query);
     merged = [...webHits, ...exactGeoHits, ...relevantGeoHits];
   }
 
@@ -2953,7 +3211,6 @@ async function handlePlaceSearch(request: Request): Promise<Response> {
     (await resolveEnvKey("VITE_GOOGLE_MAPS_API_KEY"));
 
   if (apiKey && Date.now() >= googlePlacesBlockedUntil) {
-    const textQuery = /\bthane\b/i.test(q) ? q : `${q}, Thane`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
@@ -2968,14 +3225,14 @@ async function handlePlaceSearch(request: Request): Promise<Response> {
           "X-Goog-Maps-Solution-ID": "gmp_mcp_codeassist_v1_aistudio",
         },
         body: JSON.stringify({
-          textQuery,
+          textQuery: q,
           pageSize: 10,
           languageCode: "en",
           regionCode: "IN",
           locationRestriction: {
             rectangle: {
-              low: { latitude: THANE_BOUNDS.south, longitude: THANE_BOUNDS.west },
-              high: { latitude: THANE_BOUNDS.north, longitude: THANE_BOUNDS.east },
+              low: { latitude: INDIA_BOUNDS.south, longitude: INDIA_BOUNDS.west },
+              high: { latitude: INDIA_BOUNDS.north, longitude: INDIA_BOUNDS.east },
             },
           },
         }),
@@ -3000,9 +3257,9 @@ async function handlePlaceSearch(request: Request): Promise<Response> {
           const lat = p.location?.latitude;
           const lng = p.location?.longitude;
           const name = p.displayName?.text?.trim();
-          const address = p.formattedAddress?.trim() ?? "Thane, Maharashtra";
+          const address = p.formattedAddress?.trim() ?? "India";
           if (!p.id || !name || typeof lat !== "number" || typeof lng !== "number") continue;
-          if (!isInsideThaneCity(lat, lng, address)) continue;
+          if (!isInsideIndia(lat, lng)) continue;
           filtered.push({
             id: p.id,
             name,
@@ -3018,13 +3275,13 @@ async function handlePlaceSearch(request: Request): Promise<Response> {
         }
       }
     } catch {
-      // Fall through to free multi-source Thane search
+      // Fall through to free multi-source India search
     } finally {
       clearTimeout(timer);
     }
   }
 
-  const freePlaces = await searchFreeThanePlaces(q);
+  const freePlaces = await searchFreeIndiaPlaces(q);
   return jsonResponse({ status: "ready", source: "free", places: freePlaces });
 }
 
@@ -3060,12 +3317,12 @@ async function handleAnalyzeAttachment(request: Request): Promise<Response> {
     : "No building selected yet.";
 
   const systemPrompt = [
-    "You are SunRoof Thane's solar document and roof photo inspector for Thane, Maharashtra (MSEDCL).",
+    "You are Sunny, an India-wide rooftop solar document and roof photo inspector (all state DISCOMs including MSEDCL, BESCOM, TPDDL, TATA Power, TANGEDCO, etc.).",
     lang === "mr"
       ? "Write the reply field strictly in simple, natural Marathi (Devanagari)."
       : "Write the reply field in concise, plain English.",
     "Inspect the attached electricity bill image(s) (possibly rendered from page 1 of a PDF) or rooftop photo(s).",
-    "Privacy rule: NEVER repeat a full 12-digit MSEDCL consumer number; mask it like XXXX-XXXX-1234 if referenced.",
+    "Privacy rule: NEVER repeat a full consumer/account number; mask it like XXXX-XXXX-1234 if referenced.",
     "Return ONLY valid JSON matching this schema:",
     '{"reply": "clear concise analysis with next steps", "kind": "bill"|"roof"|"other", "extractedBillInr": number|null, "extractedUnitsKwh": number|null, "extractedLoadKw": number|null}',
     "If the image is an electricity bill: extract the total/current monthly payable bill amount in INR as extractedBillInr (null if unreadable), monthly units consumed in kWh as extractedUnitsKwh, and sanctioned load in kW as extractedLoadKw. Mention estimated solar system match and PM Surya Ghar application step if helpful (official URL: https://pmsuryaghar.gov.in/).",
@@ -3082,8 +3339,8 @@ async function handleAnalyzeAttachment(request: Request): Promise<Response> {
         question && question.length > 0
           ? question
           : lang === "mr"
-            ? "या अपलोड केलेल्या फाईलचे (MSEDCL बिल किंवा छताचा फोटो) विश्लेषण करा."
-            : "Analyze this uploaded file (MSEDCL electricity bill or rooftop photo) for solar suitability and key figures.",
+            ? "या अपलोड केलेल्या फाईलचे (वीज बिल किंवा छताचा फोटो) विश्लेषण करा."
+            : "Analyze this uploaded file (electricity bill or rooftop photo) for solar suitability and key figures.",
     },
     ...attachments.map((att) => ({
       type: "image_url" as const,
@@ -3158,6 +3415,156 @@ async function handleAnalyzeAttachment(request: Request): Promise<Response> {
   return jsonResponse({ error: "VISION_ANALYSIS_FAILED" }, 502);
 }
 
+const SegmentRoofSchema = z.object({
+  lat: z.number().finite().min(INDIA_BOUNDS.south).max(INDIA_BOUNDS.north),
+  lng: z.number().finite().min(INDIA_BOUNDS.west).max(INDIA_BOUNDS.east),
+  zoom: z.number().int().min(18).max(20).optional(),
+});
+
+async function handleSegmentRoof(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ error: "Forbidden origin" }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const parsed = SegmentRoofSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ error: "INVALID_COORDINATES" }, 400);
+  }
+
+  const { lat, lng } = parsed.data;
+  const zoom = parsed.data.zoom ?? 19;
+  if (!isInsideIndia(lat, lng)) {
+    return jsonResponse({ error: "OUTSIDE_INDIA" }, 400);
+  }
+
+  const patch = await stitchEsriSatellitePatch(lat, lng, zoom);
+  if (!patch) {
+    return jsonResponse({ error: "SATELLITE_TILE_FAILED" }, 502);
+  }
+
+  const falKey = await resolveEnvKey("FAL_KEY");
+  const runEdgeFallback = () => {
+    const auto = segmentRoofFromSatelliteEdges(patch);
+    if (!auto) {
+      return jsonResponse({ error: "SAM2_NO_ROOF_FOUND" }, 422);
+    }
+    return jsonResponse({
+      polygon: auto.polygon,
+      footprintM2: auto.footprintM2,
+      source: "auto-edge",
+    });
+  };
+
+  if (!falKey) {
+    return runEdgeFallback();
+  }
+
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 25000);
+  try {
+    const falRes = await fetch("https://fal.run/fal-ai/sam2/image", {
+      method: "POST",
+      headers: {
+        Authorization: `Key ${falKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        image_url: patch.dataUrl,
+        prompts: [{ point: [patch.clickX, patch.clickY], label: 1 }],
+        apply_mask: false,
+        output_format: "png",
+      }),
+      signal: abort.signal,
+    });
+
+    if (!falRes.ok) {
+      return runEdgeFallback();
+    }
+
+    const payload = (await falRes.json()) as { image?: { url?: string } };
+    const maskUrl = payload.image?.url;
+    if (!maskUrl || !maskUrl.startsWith("https://")) {
+      return runEdgeFallback();
+    }
+
+    const maskRes = await fetch(maskUrl, { signal: abort.signal });
+    if (!maskRes.ok) {
+      return runEdgeFallback();
+    }
+
+    const maskBytes = new Uint8Array(await maskRes.arrayBuffer());
+    const extracted = extractRoofPolygonFromMask(
+      maskBytes,
+      patch.clickX,
+      patch.clickY,
+      patch.originTileX,
+      patch.originTileY,
+      patch.zoom,
+    );
+
+    if (!extracted) {
+      return runEdgeFallback();
+    }
+
+    return jsonResponse({
+      polygon: extracted.polygon,
+      footprintM2: extracted.footprintM2,
+      source: "sam2",
+    });
+  } catch {
+    return runEdgeFallback();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleRooftopSnapshot(request: Request): Promise<Response> {
+  if (!isSameOriginPost(request)) {
+    return jsonResponse({ error: "Forbidden origin" }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ error: "Invalid JSON body" }, 400);
+  }
+
+  const parsed = SegmentRoofSchema.safeParse(body);
+  if (!parsed.success) {
+    return jsonResponse({ error: "INVALID_COORDINATES" }, 400);
+  }
+
+  const { lat, lng } = parsed.data;
+  const zoom = parsed.data.zoom ?? 19;
+  if (!isInsideIndia(lat, lng)) {
+    return jsonResponse({ error: "OUTSIDE_INDIA" }, 400);
+  }
+
+  const patch = await stitchEsriSatellitePatch(lat, lng, zoom);
+  if (!patch) {
+    return jsonResponse({ error: "SATELLITE_TILE_FAILED" }, 502);
+  }
+
+  return jsonResponse({
+    imageDataUrl: patch.dataUrl,
+    width: patch.width,
+    height: patch.height,
+    originTileX: patch.originTileX,
+    originTileY: patch.originTileY,
+    zoom: patch.zoom,
+    lat,
+    lng,
+  });
+}
+
 export async function handleApiRequest(request: Request): Promise<Response | null> {
   const url = new URL(request.url);
   if (request.method !== "POST") return null;
@@ -3171,6 +3578,8 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   const isPlacePhotos = url.pathname === "/api/place-photos";
   const isPlaceSearch = url.pathname === "/api/place-search";
   const isAnalyzeAttachment = url.pathname === "/api/analyze-attachment";
+  const isSegmentRoof = url.pathname === "/api/segment-roof";
+  const isRooftopSnapshot = url.pathname === "/api/rooftop-snapshot";
   if (
     !isAdvisor &&
     !isResearch &&
@@ -3180,7 +3589,9 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
     !isBillCalc &&
     !isPlacePhotos &&
     !isPlaceSearch &&
-    !isAnalyzeAttachment
+    !isAnalyzeAttachment &&
+    !isSegmentRoof &&
+    !isRooftopSnapshot
   ) {
     return null;
   }
@@ -3197,5 +3608,7 @@ export async function handleApiRequest(request: Request): Promise<Response | nul
   if (isPlacePhotos) return handlePlacePhotos(request);
   if (isPlaceSearch) return handlePlaceSearch(request);
   if (isAnalyzeAttachment) return handleAnalyzeAttachment(request);
+  if (isSegmentRoof) return handleSegmentRoof(request);
+  if (isRooftopSnapshot) return handleRooftopSnapshot(request);
   return handlePeakSunRecord(request);
 }

@@ -49,6 +49,13 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
   }, [error]);
 
+  const errorText =
+    error instanceof Error && error.message
+      ? error.message.slice(0, 200)
+      : typeof error === "string" && error
+        ? error.slice(0, 200)
+        : null;
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
@@ -58,6 +65,11 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
         <p className="mt-2 text-sm text-muted-foreground">
           Something went wrong on our end. You can try refreshing or head back home.
         </p>
+        {errorText && (
+          <p className="mt-3 break-words rounded-lg border border-border bg-card px-3 py-2 font-mono text-[11px] text-muted-foreground">
+            {errorText}
+          </p>
+        )}
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
             onClick={() => {
@@ -71,6 +83,22 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
             Try again
+          </button>
+          <button
+            onClick={() => {
+              if (typeof window !== "undefined") {
+                try {
+                  window.localStorage.clear();
+                  window.sessionStorage.clear();
+                } catch {
+                  // Ignore storage restrictions
+                }
+                window.location.assign("/");
+              }
+            }}
+            className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
+          >
+            Reset &amp; reload
           </button>
           <a
             href="/"

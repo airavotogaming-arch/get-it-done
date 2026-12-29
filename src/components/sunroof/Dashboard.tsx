@@ -16,6 +16,8 @@ import {
   MapPin,
   MessageSquareText,
   Minus,
+  PenTool,
+  Pencil,
   Plus,
   RotateCw,
   ScanSearch,
@@ -23,7 +25,9 @@ import {
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Undo2,
   Wallet,
+  X,
 } from "lucide-react";
 import { Icon3d, type Icon3dName } from "./Icon3d";
 import { Button } from "@/components/ui/button";
@@ -31,17 +35,18 @@ import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { fmt, fmtInrCompact } from "@/lib/i18n";
-import { fetchSolarSizing, fetchSolarSources } from "@/lib/ai";
+import { fetchSolarSizing, fetchSolarSources, segmentRoofWithSam2 } from "@/lib/ai";
 import { fetchOsmBuildingsInBounds, lookupOsmBuildingAtPoint, searchOsmBuildings } from "@/lib/osm";
 import {
-  THANE_BOUNDS,
+  INDIA_BOUNDS,
   calc,
   createPinnedThaneBuilding,
   defaultInputs,
   estimateBillScenario,
   fitPanelsOnRoof,
-  isInsideThaneCity,
+  isInsideIndia,
   PANEL_WATT_OPTIONS,
+  polygonAreaM2,
   type Building,
   type BuildingType,
 } from "@/lib/solar";
@@ -94,6 +99,7 @@ function DashboardContent() {
     buildings,
     addBuildings,
     updateBuildingFootprint,
+    updateBuildingPolygon,
     types,
     setTypes,
     toggleType,
@@ -146,6 +152,11 @@ function DashboardContent() {
   >([]);
   const [searchingOsm, setSearchingOsm] = useState(false);
   const [loadingArea, setLoadingArea] = useState(false);
+  const [samLoading, setSamLoading] = useState(false);
+  const [samNotice, setSamNotice] = useState<string | null>(null);
+  const [drawMode, setDrawMode] = useState(false);
+  const [drawPoints, setDrawPoints] = useState<[number, number][]>([]);
+  const [editCornersMode, setEditCornersMode] = useState(false);
   const [mapNotice, setMapNotice] = useState<string | null>(null);
   const [mobilePane, setMobilePane] = useState<"panel" | "map">("panel");
   const [popupOpen, setPopupOpen] = useState(false);
@@ -285,10 +296,10 @@ function DashboardContent() {
     fetchedFocusRef.current.add(areaKey);
     let cancelled = false;
     const box = {
-      south: Math.max(19.14, selected.lat - 0.0014),
-      west: Math.max(72.92, selected.lng - 0.0014),
-      north: Math.min(19.31, selected.lat + 0.0014),
-      east: Math.min(73.04, selected.lng + 0.0014),
+      south: Math.max(INDIA_BOUNDS.south, selected.lat - 0.0014),
+      west: Math.max(INDIA_BOUNDS.west, selected.lng - 0.0014),
+      north: Math.min(INDIA_BOUNDS.north, selected.lat + 0.0014),
+      east: Math.min(INDIA_BOUNDS.east, selected.lng + 0.0014),
     };
     void fetchOsmBuildingsInBounds({ data: box })
       .then((found) => {
@@ -324,7 +335,7 @@ function DashboardContent() {
       setSelectedId(b.id);
       setPopupOpen(true);
       setMapNotice(null);
-      map.current?.flyTo(b.lat, b.lng, 19);
+      map.current?.flyTo(b.lat, b.lng, b.footprint < 500 ? 20 : 19);
     },
     [addBuildings, setSelectedId, setTypes],
   );
@@ -342,18 +353,16 @@ function DashboardContent() {
     async (
       q: string,
     ): Promise<Array<{ id: string; name: string; address: string; lat: number; lng: number }>> => {
-      const textQuery = /\bthane\b/i.test(q) ? q : `${q}, Thane`;
-
       if (!clientPlacesBlockedRef.current && placesLib?.Place?.searchByText) {
         try {
           const { places } = await placesLib.Place.searchByText({
-            textQuery,
+            textQuery: q,
             fields: ["id", "displayName", "formattedAddress", "location"],
             locationRestriction: {
-              south: THANE_BOUNDS.south,
-              west: THANE_BOUNDS.west,
-              north: THANE_BOUNDS.north,
-              east: THANE_BOUNDS.east,
+              south: INDIA_BOUNDS.south,
+              west: INDIA_BOUNDS.west,
+              north: INDIA_BOUNDS.north,
+              east: INDIA_BOUNDS.east,
             },
             maxResultCount: 10,
             region: "IN",
@@ -371,9 +380,9 @@ function DashboardContent() {
             const lat = typeof loc?.lat === "function" ? loc.lat() : undefined;
             const lng = typeof loc?.lng === "function" ? loc.lng() : undefined;
             const name = p.displayName?.trim();
-            const address = p.formattedAddress?.trim() ?? "Thane, Maharashtra";
+            const address = p.formattedAddress?.trim() ?? "India";
             if (!p.id || !name || lat === undefined || lng === undefined) continue;
-            if (!isInsideThaneCity(lat, lng, address)) continue;
+            if (!isInsideIndia(lat, lng)) continue;
             out.push({ id: p.id, name, address, lat, lng });
           }
           if (out.length > 0) return out.slice(0, 6);
@@ -393,9 +402,7 @@ function DashboardContent() {
           status?: "ready" | "permission_denied" | "error";
           places?: Array<{ id: string; name: string; address: string; lat: number; lng: number }>;
         };
-        return (data.places ?? [])
-          .filter((p) => isInsideThaneCity(p.lat, p.lng, p.address))
-          .slice(0, 6);
+        return (data.places ?? []).filter((p) => isInsideIndia(p.lat, p.lng)).slice(0, 6);
       } catch {
         return [];
       }
@@ -421,7 +428,10 @@ function DashboardContent() {
         if (snapped) {
           focusBuilding({
             ...snapped,
-            name: snapped.name.startsWith("Thane Roof #") ? place.name : snapped.name,
+            name:
+              snapped.name.startsWith("Solar Roof #") || snapped.name.startsWith("Thane Roof #")
+                ? place.name
+                : snapped.name,
             address: place.address || snapped.address,
           });
         } else {
@@ -515,18 +525,22 @@ function DashboardContent() {
 
   const handleMapClick = useCallback(
     async (lat: number, lng: number) => {
+      if (drawMode) {
+        setDrawPoints((prev) => [...prev, [lat, lng]]);
+        return;
+      }
       setLoadingArea(true);
       setMapNotice(null);
       try {
-        const found = await lookupOsmBuildingAtPoint({ data: { lat, lng } });
+        const found = await lookupOsmBuildingAtPoint({ data: { lat, lng, strict: true } });
         if (found) {
           focusBuilding(found);
-        } else if (isInsideThaneCity(lat, lng)) {
+        } else if (isInsideIndia(lat, lng)) {
           const pin = createPinnedThaneBuilding({
             lat,
             lng,
             name: t.customPinName,
-            address: "Thane, Maharashtra",
+            address: "India",
             type: "residential",
           });
           focusBuilding(pin);
@@ -541,7 +555,112 @@ function DashboardContent() {
         setLoadingArea(false);
       }
     },
-    [focusBuilding, t.customPinName, t.customPinNotice, t.osmNoBuildingAtPoint],
+    [drawMode, focusBuilding, t.customPinName, t.customPinNotice, t.osmNoBuildingAtPoint],
+  );
+
+  const startDrawShape = useCallback(() => {
+    setEditCornersMode(false);
+    setDrawPoints([]);
+    setDrawMode(true);
+    setPopupOpen(false);
+    setIs3d(false);
+    setMapNotice(t.drawRoofHint);
+  }, [t.drawRoofHint]);
+
+  const cancelDrawShape = useCallback(() => {
+    setDrawMode(false);
+    setDrawPoints([]);
+    setMapNotice(null);
+  }, []);
+
+  const finishDrawShape = useCallback(() => {
+    if (drawPoints.length < 3) return;
+    const area = Math.round(Math.max(15, Math.min(20000, polygonAreaM2(drawPoints))));
+    if (selected) {
+      updateBuildingPolygon(selected.id, drawPoints);
+      setPopupOpen(true);
+    } else {
+      const avgLat = drawPoints.reduce((s, p) => s + p[0], 0) / drawPoints.length;
+      const avgLng = drawPoints.reduce((s, p) => s + p[1], 0) / drawPoints.length;
+      const pin = createPinnedThaneBuilding({
+        lat: avgLat,
+        lng: avgLng,
+        name: t.customPinName,
+        address: "India",
+        type: "society",
+      });
+      addBuildings([pin]);
+      updateBuildingPolygon(pin.id, drawPoints);
+      setSelectedId(pin.id);
+      setPopupOpen(true);
+    }
+    setDrawMode(false);
+    setDrawPoints([]);
+    setEditCornersMode(true);
+    const msg = t.drawRoofSaved.replace("{area}", String(area));
+    setSamNotice(msg);
+    setMapNotice(msg);
+  }, [
+    addBuildings,
+    drawPoints,
+    selected,
+    setSelectedId,
+    t.customPinName,
+    t.drawRoofSaved,
+    updateBuildingPolygon,
+  ]);
+
+  useEffect(() => {
+    if (!drawMode) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        cancelDrawShape();
+      } else if (ev.key === "Enter" && drawPoints.length >= 3) {
+        finishDrawShape();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawMode, drawPoints.length, cancelDrawShape, finishDrawShape]);
+
+  const handleSamDetectRoof = useCallback(
+    async (b: Building) => {
+      if (samLoading) return;
+      setSamLoading(true);
+      setSamNotice(null);
+      try {
+        const res = await segmentRoofWithSam2({ lat: b.lat, lng: b.lng, zoom: 19 });
+        updateBuildingPolygon(b.id, res.polygon);
+        setEditCornersMode(true);
+        const template = res.source === "auto-edge" ? t.samAutoEdgeNotice : t.samDetectedNotice;
+        const msg = template.replace("{area}", String(Math.round(res.footprintM2)));
+        setSamNotice(msg);
+        setMapNotice(msg);
+      } catch (err) {
+        const code = err instanceof Error ? err.message : "";
+        if (code === "FAL_BALANCE_EMPTY") {
+          setSamNotice(t.samBalanceEmpty);
+        } else if (code === "FAL_NOT_CONFIGURED") {
+          setSamNotice(t.samNotConfigured);
+        } else if (code === "SAM2_NO_ROOF_FOUND" || code === "SAM2_NO_MASK") {
+          setSamNotice(t.samNoMask);
+        } else {
+          setSamNotice(t.samFailed);
+        }
+      } finally {
+        setSamLoading(false);
+      }
+    },
+    [
+      samLoading,
+      updateBuildingPolygon,
+      t.samAutoEdgeNotice,
+      t.samBalanceEmpty,
+      t.samDetectedNotice,
+      t.samFailed,
+      t.samNoMask,
+      t.samNotConfigured,
+    ],
   );
 
   const fetchedSourcesRef = useRef<Set<string>>(new Set());
@@ -847,6 +966,23 @@ function DashboardContent() {
             panelFit={panelFit}
             variant="full"
             onSelectPlace={focusBuilding}
+            onMapControl={(cmd) => {
+              if (cmd.type === "focus_active_roof" && selected) {
+                setPopupOpen(true);
+                setMapNotice(null);
+                map.current?.flyTo(selected.lat, selected.lng, selected.footprint < 500 ? 20 : 19);
+              } else if (cmd.type === "zoom_in") {
+                map.current?.zoomIn();
+              } else if (cmd.type === "zoom_out") {
+                map.current?.zoomOut();
+              } else if (cmd.type === "set_3d") {
+                setIs3d(cmd.enabled);
+              } else if (cmd.type === "set_map_type") {
+                setMapType(cmd.mapType === "roadmap" ? "roadmap" : "satellite");
+              } else if (cmd.type === "auto_mark_roof" && selected) {
+                void handleSamDetectRoof(selected);
+              }
+            }}
             initialPrompt={pendingAdvisorPrompt}
             onInitialPromptConsumed={() => setPendingAdvisorPrompt(null)}
           />
@@ -1292,20 +1428,75 @@ function DashboardContent() {
                     />
                   </div>
 
-                  {selected.id.startsWith("pin-") && (
-                    <Control label={t.customRoofAreaLabel} value={`${fmt(selected.footprint)} m²`}>
-                      <Slider
-                        min={15}
-                        max={1500}
-                        step={5}
-                        value={[Math.min(1500, Math.max(15, Math.round(selected.footprint)))]}
-                        onValueChange={([v]) => {
-                          if (v !== undefined) updateBuildingFootprint(selected.id, v);
-                        }}
-                      />
-                      <p className="text-[10px] text-neutral-400">{t.customRoofAreaHint}</p>
-                    </Control>
-                  )}
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => (drawMode ? cancelDrawShape() : startDrawShape())}
+                        className={cn(
+                          "flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold transition-colors",
+                          drawMode
+                            ? "border-[#d4f56a] bg-[#d4f56a] text-[#0c0d0c]"
+                            : "border-white/[0.12] bg-[#1a1d1a] text-neutral-100 hover:border-[#d4f56a]/45 hover:text-[#d4f56a]",
+                        )}
+                      >
+                        <PenTool className="size-3.5 shrink-0" />
+                        <span className="truncate">
+                          {drawMode ? t.drawRoofCancel : t.drawRoofBtn}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditCornersMode((v) => !v)}
+                        className={cn(
+                          "flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2 text-[11px] font-semibold transition-colors",
+                          editCornersMode
+                            ? "border-[#d4f56a]/60 bg-[#d4f56a]/20 text-[#d4f56a]"
+                            : "border-white/[0.12] bg-[#1a1d1a] text-neutral-100 hover:border-[#d4f56a]/45 hover:text-[#d4f56a]",
+                        )}
+                      >
+                        <Pencil className="size-3.5 shrink-0" />
+                        <span className="truncate">
+                          {editCornersMode ? t.editRoofDone : t.editRoofBtn}
+                        </span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={samLoading}
+                      onClick={() => void handleSamDetectRoof(selected)}
+                      className="flex h-9 w-full items-center justify-center gap-2 rounded-xl border border-[#d4f56a]/45 bg-[#d4f56a]/15 px-3 text-xs font-semibold text-[#d4f56a] transition-colors hover:bg-[#d4f56a]/25 disabled:opacity-60"
+                    >
+                      {samLoading ? (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="size-3.5" />
+                      )}
+                      <span>{samLoading ? t.samDetecting : t.samDetectBtn}</span>
+                    </button>
+                    {samNotice && (
+                      <p className="rounded-lg border border-white/[0.08] bg-[#0c0d0c] px-2.5 py-2 text-[11px] leading-snug text-neutral-300">
+                        {samNotice}
+                      </p>
+                    )}
+                    {selected.id.startsWith("pin-") && (
+                      <Control
+                        label={t.customRoofAreaLabel}
+                        value={`${fmt(selected.footprint)} m²`}
+                      >
+                        <Slider
+                          min={15}
+                          max={1500}
+                          step={5}
+                          value={[Math.min(1500, Math.max(15, Math.round(selected.footprint)))]}
+                          onValueChange={([v]) => {
+                            if (v !== undefined) updateBuildingFootprint(selected.id, v);
+                          }}
+                        />
+                        <p className="text-[10px] text-neutral-400">{t.customRoofAreaHint}</p>
+                      </Control>
+                    )}
+                  </div>
 
                   <Control
                     label={t.panelCount}
@@ -1926,8 +2117,52 @@ function DashboardContent() {
           colorScheme="dark"
           onSelect={select}
           onMapClick={(lat, lng) => void handleMapClick(lat, lng)}
+          onUpdatePolygon={updateBuildingPolygon}
+          drawMode={drawMode}
+          drawPoints={drawPoints}
+          editCornersMode={editCornersMode}
           onReady={handleMapReady}
         />
+
+        {drawMode && (
+          <div className="pointer-events-auto absolute left-1/2 top-3 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-[#d4f56a]/50 bg-[#0d0e0d]/95 px-3 py-2 text-xs text-white shadow-2xl backdrop-blur">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#d4f56a]">
+              <PenTool className="size-3.5" />
+              {t.drawRoofPoints.replace("{n}", String(drawPoints.length))}
+              {drawPoints.length >= 3 && (
+                <span className="font-normal text-neutral-300 tabular-nums">
+                  · ~{Math.round(polygonAreaM2(drawPoints))} m²
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              disabled={drawPoints.length === 0}
+              onClick={() => setDrawPoints((prev) => prev.slice(0, -1))}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/[0.12] bg-[#1a1d1a] px-2 text-[11px] font-medium text-neutral-200 hover:bg-[#232723] disabled:opacity-40"
+            >
+              <Undo2 className="size-3" />
+              {t.drawRoofUndo}
+            </button>
+            <button
+              type="button"
+              disabled={drawPoints.length < 3}
+              onClick={finishDrawShape}
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#d4f56a] px-2.5 text-[11px] font-bold text-[#0c0d0c] hover:bg-[#bef264] disabled:opacity-40"
+            >
+              <Check className="size-3" />
+              {t.drawRoofFinish}
+            </button>
+            <button
+              type="button"
+              onClick={cancelDrawShape}
+              aria-label={t.drawRoofCancel}
+              className="grid size-7 place-items-center rounded-lg border border-white/[0.12] bg-[#1a1d1a] text-neutral-300 hover:text-white"
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Top-left Zoom Control Box */}
         <div className="pointer-events-auto absolute left-3 top-3 z-20 flex flex-col overflow-hidden rounded-lg border border-white/[0.12] bg-[#0d0e0d]/95 shadow-lg backdrop-blur">
@@ -2019,6 +2254,21 @@ function DashboardContent() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => (drawMode ? cancelDrawShape() : startDrawShape())}
+              title={t.drawRoofBtn}
+              aria-label={t.drawRoofBtn}
+              aria-pressed={drawMode}
+              className={cn(
+                "grid size-8 place-items-center rounded-lg transition-colors",
+                drawMode
+                  ? "bg-[#d4f56a] text-[#0c0d0c]"
+                  : "text-neutral-400 hover:bg-white/[0.06] hover:text-[#d4f56a]",
+              )}
+            >
+              <PenTool className="size-4" />
+            </button>
             <button
               type="button"
               onClick={() => setShowPanels((v) => !v)}

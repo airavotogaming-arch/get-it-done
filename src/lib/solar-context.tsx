@@ -17,6 +17,8 @@ import {
   estimateBaselineBill,
   estimateSuitability,
   footprintPolygon,
+  polygonAreaM2,
+  polygonCentroid,
   type Building,
   type BuildingType,
   type Inputs,
@@ -48,6 +50,7 @@ interface SolarContextValue {
   buildings: Building[];
   addBuildings: (incoming: Building[]) => void;
   updateBuildingFootprint: (id: string, footprint: number) => void;
+  updateBuildingPolygon: (id: string, polygon: [number, number][]) => void;
   types: Set<BuildingType>;
   setTypes: React.Dispatch<React.SetStateAction<Set<BuildingType>>>;
   toggleType: (ty: BuildingType) => void;
@@ -119,7 +122,18 @@ export function SolarProvider({ children }: { children: ReactNode }) {
           setAnalyzed(new Set(parsed.analyzed));
         }
         if (Array.isArray(parsed.liveBuildings)) {
-          setLiveBuildings(parsed.liveBuildings);
+          const validBuildings = parsed.liveBuildings.filter(
+            (b): b is Building =>
+              Boolean(b) &&
+              typeof b === "object" &&
+              typeof b.id === "string" &&
+              typeof b.name === "string" &&
+              Number.isFinite(b.lat) &&
+              Number.isFinite(b.lng) &&
+              Number.isFinite(b.footprint) &&
+              b.footprint > 0,
+          );
+          setLiveBuildings(validBuildings);
         }
         if (parsed.sizingMap && typeof parsed.sizingMap === "object") {
           const cleanedSizing: Record<string, SolarSizingResult> = {};
@@ -195,11 +209,48 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     setLiveBuildings((prev) =>
       prev.map((b) => {
         if (b.id !== id) return b;
+        let nextPolygon = b.polygon;
+        if (b.polygon && b.polygon.length >= 3) {
+          const oldArea = Math.max(1, polygonAreaM2(b.polygon));
+          const scale = Math.sqrt(clamped / oldArea);
+          const [cLat, cLng] = polygonCentroid(b.polygon);
+          nextPolygon = b.polygon.map(
+            ([pLat, pLng]) =>
+              [
+                +(cLat + (pLat - cLat) * scale).toFixed(6),
+                +(cLng + (pLng - cLng) * scale).toFixed(6),
+              ] as [number, number],
+          );
+        }
         return {
           ...b,
           footprint: clamped,
-          suitability: estimateSuitability(clamped, b.polygon?.length ?? 4),
+          ...(nextPolygon ? { polygon: nextPolygon } : {}),
+          suitability: estimateSuitability(clamped, nextPolygon?.length ?? 4),
           bill: estimateBaselineBill(b.type, clamped, b.levels ?? 2),
+        };
+      }),
+    );
+  }, []);
+
+  const updateBuildingPolygon = useCallback((id: string, polygon: [number, number][]) => {
+    if (polygon.length < 3) return;
+    const clean = polygon.map(
+      ([lat, lng]) => [+lat.toFixed(6), +lng.toFixed(6)] as [number, number],
+    );
+    const area = Math.max(15, Math.min(20000, polygonAreaM2(clean)));
+    const [lat, lng] = polygonCentroid(clean);
+    setLiveBuildings((prev) =>
+      prev.map((b) => {
+        if (b.id !== id) return b;
+        return {
+          ...b,
+          lat,
+          lng,
+          polygon: clean,
+          footprint: area,
+          suitability: estimateSuitability(area, clean.length),
+          bill: estimateBaselineBill(b.type, area, b.levels ?? 2),
         };
       }),
     );
@@ -744,6 +795,7 @@ export function SolarProvider({ children }: { children: ReactNode }) {
     buildings,
     addBuildings,
     updateBuildingFootprint,
+    updateBuildingPolygon,
     types,
     setTypes,
     toggleType,

@@ -16,6 +16,7 @@ import {
   emiFor,
   estimateBillScenario,
   fitPanelsOnRoof,
+  isInsideIndia,
   isInsideThaneCity,
   panelLayoutFor,
   polygonAreaM2,
@@ -337,6 +338,21 @@ describe("panel placement", () => {
     expect(isInsideThaneCity(19.2813, 73.0483, "Bhiwandi, Maharashtra")).toBe(false);
   });
 
+  it("supports locations across all of India and rejects coordinates outside India", () => {
+    expect(isInsideIndia(19.076, 72.8777)).toBe(true); // Mumbai
+    expect(isInsideIndia(28.6139, 77.209)).toBe(true); // New Delhi
+    expect(isInsideIndia(12.9716, 77.5946)).toBe(true); // Bengaluru
+    expect(isInsideIndia(26.9124, 75.7873)).toBe(true); // Jaipur
+    expect(isInsideIndia(22.5726, 88.3639)).toBe(true); // Kolkata
+    expect(isInsideIndia(13.0827, 80.2707)).toBe(true); // Chennai
+    expect(isInsideIndia(26.1445, 91.7362)).toBe(true); // Guwahati
+    expect(isInsideIndia(34.0837, 74.7973)).toBe(true); // Srinagar
+
+    expect(isInsideIndia(51.5074, -0.1278)).toBe(false); // London
+    expect(isInsideIndia(25.2048, 55.2708)).toBe(false); // Dubai
+    expect(isInsideIndia(Number.NaN, 77.2)).toBe(false);
+  });
+
   it("provides centralized onboarding bill presets and fallback Thane pin buildings", () => {
     expect(defaultBillForType("residential")).toBeGreaterThan(0);
     expect(billPresetsForType("society").length).toBe(4);
@@ -351,6 +367,8 @@ describe("panel placement", () => {
     });
     expect(pinned.id).toMatch(/^pin-/);
     expect(pinned.footprint).toBeGreaterThan(0);
+    expect(pinned.polygon).toBeDefined();
+    expect(pinned.polygon?.length).toBe(4);
     expect(pinned.isLiveOsm).toBe(true);
   });
 
